@@ -206,12 +206,6 @@ async function chargerEcoles() {
   if (!etat.ecoles) etat.ecoles = await fetch("/ecoles.json").then((r) => r.json()).catch(() => []);
   return etat.ecoles;
 }
-// Bandeau « mode démo » : seulement pour l'admin (jamais dans les comptes élèves).
-const bandeauDemo = () => etat.status.ia || !etat.moi.admin ? "" :
-  `<div class="demo-bandeau">MODE DÉMO — questions d'exemple seulement. ${etat.moi.admin
-    ? `Ajoute une clé API dans <a href="#/parametres">🔑 Paramètres</a>`
-    : `L'admin doit ajouter une clé API (<a href="#/admin">🛡 Admin</a> → Clé API)`} pour que Sensei cherche sur internet et crée des révisions sur mesure.</div>`;
-
 // ================= Synchro avec le téléphone (côté ordinateur) =================
 const sync = {
   code: null, profilId: null, es: null, telephones: 0, surAction: null, dernierEtat: { phase: "attente" },
@@ -1007,7 +1001,7 @@ const S = {
           <div class="photo">
             <img src="/photos/${esc(ph.fichier)}" alt="Photo de cours" data-desc="${esc(ph.description || "")}" loading="lazy">
             ${lectureSeule ? "" : `<button class="suppr" data-suppr="${ph.id}" title="Supprimer">×</button>`}
-            <div class="leg"><strong>${esc(ph.matiere)}</strong>${ph.sujet ? " · " + esc(ph.sujet) : ""}<br>${ph.description ? "✅ analysée" : etat.status.ia ? "⚠️ non analysée" : etat.moi.admin ? "mode démo" : ""}</div>
+            <div class="leg"><strong>${esc(ph.matiere)}</strong>${ph.sujet ? " · " + esc(ph.sujet) : ""}<br>${ph.description ? "✅ analysée" : etat.status.ia ? "⚠️ non analysée" : ""}</div>
           </div>`).join("") : `<p class="vide">Aucune photo pour l'instant.</p>`}
       </div>
     </div>`,
@@ -1304,7 +1298,7 @@ async function ecranProfil(id) {
   if (etat.mobile && etat.moi.profil?.id === id) return ecranMobileOnglet("accueil");
   const p = await chargerProfil(id);
   await reprendreSync(p);
-  app.innerHTML = bandeauDemo() + S.entete(p) + S.mission(p) + S.sync() + vueProgres(p) + S.photos(p);
+  app.innerHTML = S.entete(p) + S.mission(p) + S.sync() + vueProgres(p) + S.photos(p);
   brancherProfil(p, () => ecranProfil(id));
 }
 
@@ -1314,7 +1308,7 @@ async function ecranMobileOnglet(onglet) {
   const p = await chargerProfil(etat.moi.profil.id);
   const vues = {
     accueil: () => `<div class="bonjour"><div class="mini-portrait">${avatarSVG(p.avatar)}</div><div><div class="aide">Salut,</div><h2 style="margin:0">${esc(p.nom)} !</h2></div></div>`
-      + bandeauDemo() + S.mission(p) + S.lienCode() + S.stats(p),
+      + S.mission(p) + S.lienCode() + S.stats(p),
     progres: () => vueProgres(p) + `<div class="actions"><a class="btn blanc" href="#/profil/${p.id}/modifier">✏️ Modifier mon profil</a><a class="btn blanc" href="#/profil/${p.id}/reglages">⚙️ Réglages</a></div>`,
     photos: () => S.photos(p),
   };
@@ -1908,7 +1902,6 @@ async function ecranLecon(id, onglet) {
   if (!p.matiere || (!p.sujet && onglet !== "photo")) { location.hash = "#/"; return; }
   await reprendreSync(p);
   app.innerHTML = `
-    ${bandeauDemo()}
     <div class="panel noir entete-lecon">
       <span class="etiquette">${esc(p.matiere.toUpperCase())}</span>
       <h1 style="color:var(--jaune)">${p.sujet ? (numeroLecon(p.matiere, p.annee, p.sujet) ? esc(numeroLecon(p.matiere, p.annee, p.sujet)) + " " : "") + esc(p.sujet) : "Leçon en photo"}</h1>
@@ -2138,7 +2131,6 @@ async function ecranChapitre(id, noTxt) {
   const reg = reglagesDe(p), g = progresChapitre(p, p.matiere, c), titre = titreChapitre(c);
   const manque = g.lecons.filter((l) => !l.revisions);
   app.innerHTML = `
-    ${bandeauDemo()}
     <div class="actions" style="margin:0 0 16px"><a class="btn blanc petit" href="#/profil/${p.id}">◀ Ma mission</a></div>
     <div class="panel noir entete-lecon">
       <span class="etiquette">${esc(p.matiere.toUpperCase())} · ${esc(manuelPour(p.matiere, p.annee) || p.annee)}</span>
@@ -2366,7 +2358,7 @@ async function afficherLeconPhoto(p, idLecon) {
   const l = await api(`/profils/${p.id}/lecons-photo/${idLecon}`);
   if (!l.fiche) { z.innerHTML = `<p class="vide">Leçon introuvable.</p>`; return; }
   const lancer = () => demarrerQuiz({ type: "revision", questions: melange(l.questions), matiere: l.meta.matiere, sujet: l.meta.titre, sources: [], photo: true });
-  z.innerHTML = `${l.demo ? bandeauDemo() : ""}<div id="lp-diapos"></div>`;
+  z.innerHTML = `<div id="lp-diapos"></div>`;
   // Comme pour les autres leçons : il faut lire toutes les diapos pour accéder à la révision.
   diaporama($("#lp-diapos"), l.fiche, l.meta.matiere, {
     profil: p,
@@ -2384,7 +2376,6 @@ async function ecranDevoirs(id) {
   const p = etat.profil?.id === id ? etat.profil : (etat.profil = await api("/profils/" + id));
   let image = null;
   app.innerHTML = `
-    ${bandeauDemo()}
     ${senseiDit("Montre-moi ton devoir ! Je ne vais pas juste te donner la réponse : je vais t'aider à comprendre pour que tu réussisses ton examen.")}
     <div class="panel">
       <span class="etiquette">AIDE AUX DEVOIRS · ${esc(p.matiere)}</span>
