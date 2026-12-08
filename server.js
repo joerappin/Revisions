@@ -20,6 +20,10 @@ import { demoRevision, demoFinal, demoDico, cleQuestion, estAlgebre } from "./de
 import { niveauAlgebre } from "./maths-generateur.js";
 import { devoirsEsc } from "./esc.js";
 
+// Appwrite Cloud : le serveur tourne dans une Function (pas de listen, télécommande via Appwrite Realtime).
+const MODE_APPWRITE = !!process.env.APPWRITE_FUNCTION_ID;
+const syncAppwrite = MODE_APPWRITE ? await import("./sync-appwrite.js") : null;
+
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, "public");
 const DATA = process.env.REVIZ_DATA || path.join(ROOT, "data"); // REVIZ_DATA : autre dossier (tests)
@@ -1116,7 +1120,7 @@ async function api(req, res, url) {
   }
   if (parts[0] === "status") {
     res.setHeader("Access-Control-Allow-Origin", "*"); // la page d'accès (GitHub Pages) vérifie que le serveur est réveillé
-    return send(res, 200, { ia: !!apiKey(), cleEnv: !!process.env.ANTHROPIC_API_KEY, adresses: URL_PUBLIQUE ? [URL_PUBLIQUE] : lanAddresses().map((a) => `http://${a}:${PORT}`) });
+    return send(res, 200, { ia: !!apiKey(), cleEnv: !!process.env.ANTHROPIC_API_KEY, adresses: URL_PUBLIQUE ? [URL_PUBLIQUE] : lanAddresses().map((a) => `http://${a}:${PORT}`), ...(syncAppwrite ? { tempsReel: syncAppwrite.infosTempsReel() } : {}) });
   }
   if (parts[0] === "config" && m === "POST") {
     if (!sess?.admin) return send(res, 403, { erreur: "Seul l'admin peut changer la clé API." });
@@ -1128,7 +1132,10 @@ async function api(req, res, url) {
 
   if (parts[0] === "auth") return apiAuth(req, res, parts);
   if (parts[0] === "admin") return apiAdmin(req, res, parts);
-  if (parts[0] === "sync") return apiSync(req, res, parts, url, sess);
+  if (parts[0] === "sync") {
+    if (syncAppwrite) return syncAppwrite.apiSync(req, res, parts, url, sess, { send, readBody, db, peutVoir });
+    return apiSync(req, res, parts, url, sess);
+  }
   if (parts[0] === "dico" && m === "POST") {
     if (!sess?.profilId && !sess?.admin) return send(res, 401, { erreur: "Connecte-toi d'abord." });
     const b = await readBody(req, 50000);
@@ -1419,10 +1426,23 @@ async function apiSync(req, res, parts, url, sess) {
   send(res, 404, { erreur: "Route inconnue" });
 }
 
-const server = http.createServer(async (req, res) => {
+// Recharge en mémoire db / config / sessions / dictionnaire depuis le disque (Appwrite : un autre serveur a pu les changer).
+export function rechargerDonnees() {
+  const remplacer = (obj, nouv) => { for (const k of Object.keys(obj)) delete obj[k]; Object.assign(obj, nouv); };
+  remplacer(db, readJSON(DB_FILE, { profils: [] }));
+  db.profils ||= [];
+  remplacer(config, readJSON(CONFIG_FILE, {}));
+  remplacer(dicoCache, readJSON(DICO_FILE, {}));
+  sessions.clear();
+  for (const [k, v] of Object.entries(readJSON(SESSIONS_FILE, {}))) sessions.set(k, v);
+}
+
+export async function traiter(req, res) {
   const url = new URL(req.url, "http://localhost");
   try {
     if (url.pathname.startsWith("/api/")) return await api(req, res, url);
+    // Bibliothèque Appwrite pour la page (télécommande en temps réel).
+    if (url.pathname === "/vendor/appwrite.js") return serveFile(res, path.join(ROOT, "node_modules/appwrite/dist/iife/sdk.js"), "public, max-age=86400");
     const drapeau = url.pathname.match(/^\/drapeaux\/([a-z]{2})\.svg$/);
     if (drapeau) return serveFile(res, path.join(ROOT, "node_modules/flag-icons/flags/4x3", drapeau[1] + ".svg"), "public, max-age=604800");
     const costume = url.pathname.match(/^\/costumes\/(\w+)\.svg$/);
@@ -1461,10 +1481,11 @@ const server = http.createServer(async (req, res) => {
     else if (err instanceof Anthropic.APIConnectionError) msg = "Impossible de joindre l'IA (connexion internet ?).";
     if (!res.headersSent) send(res, 500, { erreur: msg });
   }
-});
+}
+const server = http.createServer(traiter);
 server.requestTimeout = 0; // les générations avec recherche web peuvent prendre plus d'une minute
 
-server.listen(PORT, "0.0.0.0", () => {
+if (!MODE_APPWRITE) server.listen(PORT, "0.0.0.0", () => {
   console.log("\n  ⚡ ReviZ est lancé !\n");
   console.log(`  Sur cet ordinateur : http://localhost:${PORT}`);
   for (const a of lanAddresses()) console.log(`  Sur le même Wi-Fi  : http://${a}:${PORT}`);

@@ -206,6 +206,93 @@ async function chargerEcoles() {
   if (!etat.ecoles) etat.ecoles = await fetch("/ecoles.json").then((r) => r.json()).catch(() => []);
   return etat.ecoles;
 }
+// ================= Flux en direct : EventSource (serveur classique) ou Appwrite Realtime (serveur Appwrite) =================
+// Sur Appwrite, le serveur ne garde pas de connexion ouverte : il écrit dans un document que la page écoute.
+// FluxTempsReel imite EventSource (addEventListener, onerror, readyState, close) pour que le reste du code ne change pas.
+let sdkAppwrite = null;
+function chargerAppwrite() {
+  return (sdkAppwrite ||= new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.src = "/vendor/appwrite.js";
+    s.onload = () => ok(window.Appwrite);
+    s.onerror = () => { sdkAppwrite = null; ko(new Error("Bibliothèque temps réel indisponible")); };
+    document.head.appendChild(s);
+  }));
+}
+class FluxTempsReel {
+  constructor(url) {
+    const u = new URL(url, location.origin);
+    Object.assign(this, { url, code: u.pathname.split("/")[3], role: u.searchParams.get("role") === "hote" ? "hote" : "tel", readyState: 0, onerror: null, ecouteurs: {} });
+    this.id = Math.random().toString(36).slice(2, 12);
+    this.quitter = () => this.signe(true);
+    this.ouvrir();
+  }
+  addEventListener(type, fn) { (this.ecouteurs[type] ||= []).push(fn); }
+  emettre(type, data) {
+    for (const fn of this.ecouteurs[type] || []) { try { fn({ data: JSON.stringify(data) }); } catch (e) { console.error(e); } }
+  }
+  majPresence(p) {
+    const t = JSON.stringify(p || {});
+    if (t !== this.presence && p && "hotes" in p) { this.presence = t; this.emettre("presence", p); }
+  }
+  signe(quitte = false) {
+    return fetch(`/api/sync/${this.code}/presence`, { method: "POST", keepalive: quitte, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: this.role, id: this.id, quitte }) })
+      .then((r) => (r.ok ? r.json() : null)).then((p) => { if (!quitte && this.readyState === 1 && p) this.majPresence(p); }).catch(() => {});
+  }
+  async ouvrir() {
+    try {
+      const [AW, info] = await Promise.all([chargerAppwrite(), fetch(this.url).then(async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.erreur); return d; })]);
+      if (this.readyState === 2) return;
+      this.vuN = info.n || 0;
+      this.contenu = null;
+      const client = new AW.Client().setEndpoint(info.endpoint).setProject(info.projet);
+      const canaux = [`databases.${info.base}.tables.${info.table}.rows.${info.doc}`, `databases.${info.base}.collections.${info.table}.documents.${info.doc}`];
+      this.desabonner = client.subscribe(canaux, (m) => this.recevoir(m.payload));
+      this.readyState = 1;
+      if (this.role === "tel") this.emettre("etat", info.etat);
+      this.majPresence(info.presence);
+      this.signe();
+      this.battement = setInterval(() => this.signe(), 20000);
+      addEventListener("pagehide", this.quitter);
+    } catch (e) {
+      console.warn("Flux en direct :", e.message);
+      this.readyState = 2;
+      if (this.onerror) this.onerror(e);
+    }
+  }
+  async recevoir(doc) {
+    if (!doc || this.readyState !== 1) return;
+    try { this.majPresence(JSON.parse(doc.presence || "{}")); } catch {}
+    if (doc.contenu === this.contenu) return;
+    this.contenu = doc.contenu;
+    let d; try { d = JSON.parse(doc.contenu || "{}"); } catch { return; }
+    if (this.role === "tel") return this.emettre("etat", d.etat);
+    for (const ev of d.evenements || []) {
+      if (ev.n <= this.vuN) continue;
+      this.vuN = ev.n;
+      let data = ev.data;
+      // Photo du téléphone : gardée sur le serveur, on la récupère avant de la passer à l'écran 📸 Photo.
+      if (data?.type === "photo" && data.url) {
+        try { data = { type: "photo", image: (await fetch(data.url).then((r) => r.json())).image }; } catch { continue; }
+        if (!data.image) continue;
+      }
+      this.emettre(ev.evenement, data);
+    }
+  }
+  close() {
+    if (this.readyState === 2) return;
+    const etaitOuvert = this.readyState === 1;
+    this.readyState = 2;
+    clearInterval(this.battement);
+    removeEventListener("pagehide", this.quitter);
+    try { this.desabonner?.(); } catch {}
+    if (etaitOuvert) this.signe(true);
+  }
+}
+FluxTempsReel.CLOSED = 2;
+const FLUX_FERME = 2; // EventSource.CLOSED et FluxTempsReel.CLOSED
+const ouvrirFlux = (url) => (etat.status?.tempsReel ? new FluxTempsReel(url) : new EventSource(url));
+
 // ================= Synchro avec le téléphone (côté ordinateur) =================
 const sync = {
   code: null, profilId: null, es: null, telephones: 0, surAction: null, dernierEtat: { phase: "attente" },
@@ -217,7 +304,7 @@ const sync = {
     this.fermer();
     this.code = r.code; this.profilId = profil.id;
     try { sessionStorage.setItem("sync", JSON.stringify({ code: r.code, profilId: profil.id })); } catch {}
-    const es = (this.es = new EventSource(`/api/sync/${r.code}/flux?role=hote`));
+    const es = (this.es = ouvrirFlux(`/api/sync/${r.code}/flux?role=hote`));
     es.addEventListener("presence", (e) => { this.telephones = JSON.parse(e.data).telephones; majSyncUI(); });
     es.addEventListener("action", (e) => {
       const a = JSON.parse(e.data);
@@ -231,7 +318,7 @@ const sync = {
     });
     // Si la connexion est coupée (serveur redémarré, Wi-Fi), on la rétablit avec le MÊME code.
     es.onerror = () => {
-      if (es.readyState !== EventSource.CLOSED || this.es !== es) return;
+      if (es.readyState !== FLUX_FERME || this.es !== es) return;
       this.es = null; this.telephones = 0; majSyncUI();
       const profil = { id: this.profilId };
       setTimeout(() => { if (!this.es && this.profilId === profil.id) this.activer(profil).catch(() => es.onerror()); }, 2500);
@@ -2458,7 +2545,7 @@ async function ecranTelephone(code) {
   // La connexion se rétablit toute seule (écran verrouillé, Wi-Fi coupé, serveur redémarré).
   const ouvrir = () => {
     if (tel.code !== code) return;
-    const es = (tel.es = new EventSource(`/api/sync/${code}/flux?role=tel`));
+    const es = (tel.es = ouvrirFlux(`/api/sync/${code}/flux?role=tel`));
     es.addEventListener("presence", (e) => {
       const d = JSON.parse(e.data);
       const el = $("#tel-etat-co");
@@ -2467,14 +2554,14 @@ async function ecranTelephone(code) {
     es.addEventListener("etat", (e) => rendreTel(JSON.parse(e.data)));
     es.onerror = () => {
       const el = $("#tel-etat-co"); if (el) el.textContent = "⏳ Reconnexion…";
-      if (es.readyState === EventSource.CLOSED && tel.es === es) { tel.cle = null; setTimeout(ouvrir, 3000); }
+      if (es.readyState === FLUX_FERME && tel.es === es) { tel.cle = null; setTimeout(ouvrir, 3000); }
     };
   };
   ouvrir();
 }
 // Quand le téléphone se rallume, on force une reconnexion immédiate si elle était coupée.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && tel.code && tel.es?.readyState === EventSource.CLOSED) {
+  if (document.visibilityState === "visible" && tel.code && tel.es?.readyState === FLUX_FERME) {
     const code = tel.code; tel.es = null; tel.cle = null;
     ecranTelephone(code);
   }
