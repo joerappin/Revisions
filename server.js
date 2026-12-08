@@ -18,6 +18,7 @@ import { banqueScience, estScience } from "./science-banque.js";
 import { genererTestGeo } from "./geo-banque.js";
 import { demoRevision, demoFinal, demoDico, cleQuestion, estAlgebre } from "./demo.js";
 import { niveauAlgebre } from "./maths-generateur.js";
+import { devoirsEsc } from "./esc.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, "public");
@@ -1285,6 +1286,8 @@ async function api(req, res, url) {
         return send(res, 200, { ok: true });
       }
     }
+    // Devoirs et évaluations à venir, lus dans l'Espace famille ESC (cloche 🔔 de l'élève).
+    if (parts[2] === "esc" && m === "GET") return send(res, 200, await devoirsEsc(p));
     if (parts[2] === "devoirs" && m === "POST") {
       const b = await readBody(req);
       return send(res, 200, await aideDevoirs(p, { matiere: b.matiere || p.matiere, question: String(b.question || "").slice(0, 4000), image: b.image ? String(b.image).replace(/^data:image\/\w+;base64,/, "") : null }));

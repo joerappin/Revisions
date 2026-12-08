@@ -361,11 +361,13 @@ function majEntete() {
   $("#nav-compte").innerHTML = `
     ${anglais && !tel ? `<button type="button" class="btn-dico" id="btn-dico" title="Dictionnaire anglais → français">📖 Dico</button>` : ""}
     ${p && !etat.mobile ? `<a href="#/lecons" class="btn-lecons" title="Les leçons que j'ai apprises">📚 Mes leçons</a>` : ""}
+    ${p && !tel ? `<span class="cloche-esc" id="cloche-esc"></span>` : ""}
     ${p ? `<a href="#/" class="chip-compte" title="Mon profil"><span class="mini-av">${avatarSVG(p.avatar)}</span><span class="chip-nom">${esc(p.nom)}</span></a>` : ""}
     <a href="#/admin" class="btn-admin ${moi.admin ? "actif" : ""}" title="Espace admin">🛡${etat.mobile ? "" : " Admin"}</a>
     ${p ? `<button type="button" class="btn-deco" id="btn-deco" title="Se déconnecter">⏻</button>` : ""}`;
   $("#btn-deco")?.addEventListener("click", seDeconnecter);
   $("#btn-dico")?.addEventListener("click", () => ouvrirDico());
+  if (p && !tel) cloche.afficher(p);
   const bar = $("#tabbar");
   bar.hidden = !(etat.mobile && p && !tel);
   document.body.classList.toggle("avec-tabbar", !bar.hidden);
@@ -375,6 +377,112 @@ function majEntete() {
     bar.innerHTML = onglets.map(([href, ic, lib]) => `<a href="${href}" class="${href === actif ? "actif" : ""}"><span>${ic}</span>${lib}</a>`).join("");
   }
 }
+// ================= Cloche 🔔 : devoirs et évaluations de l'Espace famille (ESC) =================
+// Correspondance code ESC → matière ReviZ (ap, ep… : pas de révision possible).
+const ESC_MATIERES = { fr: /^fran/i, ma: /^math/i, an: /^angl/i, st: /^science/i, ge: /^g[ée]o/i, hi: /^hist/i, cc: /culture et citoy/i };
+const MOTS_VIDES = new Set(["projet", "examen", "test", "partie", "remise", "questionnaire", "devoir", "mini", "avec", "pour", "dans", "chapitre", "evaluation", "lecture", "etude"]);
+const motsCles = (s) => sansAccents(s).replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+  .filter((m) => m.length >= 4 && !MOTS_VIDES.has(m) && !/^\d/.test(m)).map((m) => m.replace(/(s|x)$/, ""));
+// Le devoir ESC → la révision ReviZ la plus proche : { matiere, chapitre?, lecon?, libelle } ou null.
+function cibleEsc(d, p) {
+  const re = ESC_MATIERES[d.code];
+  const matiere = re && matieresPour(p.annee).find((m) => re.test(m));
+  if (!matiere) return null;
+  const chapitres = programmePour(matiere, p.annee);
+  const texte = d.titre + " " + (d.note || "");
+  const viaChapitre = (no) => {
+    const c = chapitres[no - 1];
+    return c ? { matiere, chapitre: c, libelle: `Chapitre ${c.no} : ${c.titre}` } : null;
+  };
+  // « 4.1-4.2 » → chapitre 4 ; « 4.3 » seul → la leçon 4.3
+  const nums = [...texte.matchAll(/(\d+)\.(\d+)/g)];
+  if (nums.length) {
+    const c = chapitres[Number(nums[0][1]) - 1];
+    if (c) {
+      const l = nums.length === 1 && c.lecons.find((x) => x.no === `${nums[0][1]}.${nums[0][2]}`);
+      return l ? { matiere, chapitre: c, lecon: l, libelle: `${l.no} ${l.titre}` } : viaChapitre(c.no);
+    }
+  }
+  const ch = sansAccents(texte).match(/chap(?:itre)?\.?\s*(\d+)/);
+  if (ch && viaChapitre(Number(ch[1]))) return viaChapitre(Number(ch[1]));
+  // Sinon : mots-clés du titre comparés aux titres des chapitres et des leçons.
+  const cles = motsCles(texte);
+  if (cles.length) {
+    let meilleur = null, score = 0;
+    const essai = (titre, res) => {
+      const m = motsCles(titre);
+      const n = cles.filter((k) => m.some((x) => x.startsWith(k) || k.startsWith(x))).length;
+      if (n > score) { score = n; meilleur = res; }
+    };
+    for (const c of chapitres) {
+      essai(c.titre, { matiere, chapitre: c, libelle: `Chapitre ${c.no} : ${c.titre}` });
+      for (const l of c.lecons) essai(l.titre, { matiere, chapitre: c, lecon: l, libelle: `${l.no} ${l.titre}` });
+    }
+    if (meilleur) return meilleur;
+  }
+  return { matiere, libelle: matiere };
+}
+function quandEsc(date) {
+  const auj = new Date(new Date().toLocaleDateString("en-CA") + "T00:00");
+  const j = new Date(date + "T00:00");
+  const n = Math.round((j - auj) / 86400000);
+  const jour = j.toLocaleDateString("fr-CA", { weekday: "short", day: "numeric", month: "short" });
+  return n === 0 ? "Aujourd'hui" : n === 1 ? "Demain" : `Dans ${n} jours · ${jour}`;
+}
+const cloche = {
+  donnees: null, quand: 0, profil: null, ouvert: false,
+  vus() { try { return new Set(JSON.parse(localStorage.getItem("escVus") || "[]")); } catch { return new Set(); } },
+  marquerVus(ids) { try { localStorage.setItem("escVus", JSON.stringify([...new Set([...this.vus(), ...ids])].slice(-300))); } catch {} },
+  async afficher(p) {
+    if (this.profil !== p.id) { this.profil = p.id; this.donnees = null; this.quand = 0; }
+    this.dessiner(p);
+    if (Date.now() - this.quand < 10 * 60 * 1000) return;
+    this.quand = Date.now();
+    try { this.donnees = (await api("/profils/" + p.id + "/esc")).devoirs || []; } catch { this.donnees = []; }
+    if ($("#cloche-esc")) this.dessiner(p);
+  },
+  dessiner(p) {
+    const zone = $("#cloche-esc");
+    const liste = this.donnees || [];
+    if (!zone) return;
+    if (!liste.length) { zone.innerHTML = ""; return; }
+    const vus = this.vus();
+    const nouveaux = liste.filter((d) => !vus.has(String(d.id))).length;
+    zone.innerHTML = `<button type="button" class="btn-cloche" title="Devoirs et évaluations à venir">🔔${nouveaux ? `<span class="badge-cloche">${nouveaux}</span>` : ""}</button>
+      <div class="panneau-cloche" ${this.ouvert ? "" : "hidden"}>
+        <div class="titre-cloche">📅 À venir (Espace famille)</div>
+        ${liste.map((d, i) => {
+          const c = cibleEsc(d, p);
+          return `<button type="button" class="item-cloche ${vus.has(String(d.id)) ? "" : "nouveau"}" data-i="${i}" ${c ? "" : "disabled"}>
+            <span class="quand-cloche">${esc(quandEsc(d.date))}${d.evaluation ? ` <strong class="eval-cloche">ÉVALUATION</strong>` : ""}</span>
+            <span class="ligne-cloche"><span class="pastille" style="background:${esc(d.couleur || "#999")}"></span><strong>${esc(d.matiere)}</strong></span>
+            <span>${esc(d.titre)}</span>${d.note ? `<span class="aide">${esc(d.note)}</span>` : ""}
+            ${c ? `<span class="cible-cloche">➜ Réviser : ${esc(c.libelle)}</span>` : ""}</button>`;
+        }).join("")}
+      </div>`;
+    zone.querySelector(".btn-cloche").addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.ouvert = !this.ouvert;
+      if (this.ouvert) { this.marquerVus(liste.map((d) => String(d.id))); this.dessiner(p); this.ouvert = true; zone.querySelector(".panneau-cloche").hidden = false; zone.querySelector(".badge-cloche")?.remove(); }
+      else zone.querySelector(".panneau-cloche").hidden = true;
+    });
+    zone.querySelector(".panneau-cloche").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const b = e.target.closest(".item-cloche");
+      if (!b || b.disabled) return;
+      const c = cibleEsc(liste[Number(b.dataset.i)], p);
+      this.ouvert = false;
+      const corps = c.lecon ? { matiere: c.matiere, sujet: c.lecon.titre } : { matiere: c.matiere };
+      const prof = await api("/profils/" + p.id, { method: "PUT", body: corps });
+      etat.profil = prof; if (etat.moi.profil?.id === p.id) etat.moi.profil = prof;
+      location.hash = c.lecon ? `#/profil/${p.id}/lecon` : c.chapitre ? `#/profil/${p.id}/chapitre/${c.chapitre.no}` : `#/profil/${p.id}`;
+    });
+  },
+};
+document.addEventListener("click", (e) => {
+  if (cloche.ouvert && !e.target.closest("#cloche-esc")) { cloche.ouvert = false; const pc = $(".panneau-cloche"); if (pc) pc.hidden = true; }
+});
+
 async function seDeconnecter() {
   if (!confirm("Se déconnecter ?")) return;
   await api("/auth/deconnexion", { method: "POST" }).catch(() => {});

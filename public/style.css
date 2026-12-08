@@ -656,3 +656,19 @@ h3 .pages { font-family: var(--texte, inherit); letter-spacing: 0; }
 .liste-etapes li { padding: 3px 0; }
 .liste-etapes li.fait { font-weight: 700; }
 @media (max-width: 600px) { .actions-lecon { white-space: normal; } }
+
+/* ---------- Cloche 🔔 : devoirs de l'Espace famille ---------- */
+.cloche-esc { position: relative; }
+.btn-cloche { position: relative; background: none; border: 2px solid var(--blanc); color: var(--blanc); font-size: 1.1rem; width: 38px; height: 34px; cursor: pointer; }
+.badge-cloche { position: absolute; top: -9px; right: -9px; background: var(--rouge); color: var(--blanc); border: 2px solid var(--encre); border-radius: 50%; min-width: 22px; height: 22px; font: 700 .75rem/18px var(--texte); text-align: center; padding: 0 3px; }
+.panneau-cloche { position: absolute; right: 0; top: 44px; z-index: 50; width: min(380px, 92vw); max-height: 70vh; overflow-y: auto; background: var(--blanc); color: var(--encre); border: 3px solid var(--encre); box-shadow: 6px 6px 0 var(--encre); padding: 8px; }
+.titre-cloche { font-family: var(--titre); letter-spacing: .05em; font-size: 1.2rem; padding: 4px 6px 8px; border-bottom: 2px dashed var(--trame); }
+.item-cloche { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 2px solid var(--trame); padding: 10px 6px; font: inherit; color: inherit; cursor: pointer; }
+.item-cloche:hover:not(:disabled) { background: #fff6c7; }
+.item-cloche:disabled { cursor: default; opacity: .8; }
+.item-cloche.nouveau { background: #fffbe6; }
+.quand-cloche { font-size: .85rem; color: var(--gris); font-weight: 700; }
+.eval-cloche { color: var(--rouge); margin-left: 6px; }
+.ligne-cloche { display: flex; align-items: center; gap: 6px; }
+.pastille { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--encre); flex: none; }
+.cible-cloche { color: var(--bleu); font-weight: 700; font-size: .9rem; }

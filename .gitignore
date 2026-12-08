@@ -7,3 +7,4 @@ data
 
 # Sauvegardes téléchargées depuis l’admin (contiennent les comptes)
 reviz-sauvegarde-*.json
+.playwright-mcp/
