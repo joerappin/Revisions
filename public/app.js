@@ -1512,11 +1512,103 @@ async function ecranReglages(id) {
 }
 
 // ================= Correction =================
+// Unités tolérées après un nombre (« 14 cm » = « 14 »).
+const UNITES = /(?:mm|cm|dm|km|m|kg|mg|g|ml|cl|dl|l|ans?|h|min|s|°c?|degr[ée]s?|\$|%|€)[²³23]?$/i;
 function normaliserNombre(s) {
-  const t = String(s).trim().replace(/\s/g, "").replace(",", ".").replace(/[$%]/g, "");
-  const f = t.match(/^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
+  let t = String(s).trim().replace(/[−–—]/g, "-").replace(/\s/g, "").replace(/(\d),(\d)/g, "$1.$2").replace(",", ".");
+  t = t.replace(/^[a-z]=/i, "").replace(/^\((-?[\d.]+)\)$/, "$1"); // « x = 5 » → 5 ; « (−3) » → −3
+  if (/^[+-]?[\d.\/]+[a-z°$%€²³]+$/i.test(t) && UNITES.test(t)) t = t.replace(UNITES, "");
+  const f = t.match(/^([+-]?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
   if (f) return Number(f[1]) / Number(f[2]);
-  return t === "" ? NaN : Number(t);
+  return t === "" || !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t) ? NaN : Number(t);
+}
+// ---------- Équivalence algébrique (« 1a » = « a », « 3x + 2 » = « 2 + 3x », « −x » = « -1x ») ----------
+// On lit l'expression (+ − × ÷ ^, parenthèses, multiplication implicite 2x, 3(x+1), ab), puis on compare
+// les deux expressions sur plusieurs jeux de valeurs des lettres : mêmes valeurs partout = même expression.
+function normAlgebre(s) {
+  return String(s).toLowerCase().replace(/[−–—]/g, "-").replace(/[×·∙]/g, "*").replace(/÷/g, "/").replace(/:/g, "/")
+    .replace(/²/g, "^2").replace(/³/g, "^3").replace(/(\d),(\d)/g, "$1.$2").replace(/\s+/g, "");
+}
+function lireAlgebre(src) {
+  const s = normAlgebre(src);
+  if (!s || !/^[0-9a-z+\-*/^().=]+$/.test(s) || /[a-z]{3,}/.test(s)) return null; // des mots = pas une expression
+  const membres = s.split("=");
+  if (membres.length > 2) return null;
+  const lettres = new Set(s.match(/[a-z]/g) || []);
+  const lire = (txt) => {
+    let i = 0, parens = false;
+    const voir = () => txt[i];
+    const nombre = () => { const m = txt.slice(i).match(/^(\d+\.?\d*|\.\d+)/); if (!m) return null; i += m[0].length; const v = Number(m[0]); return () => v; };
+    function atome() {
+      const c = voir();
+      if (c === "(") { i++; parens = true; const e = somme(); if (voir() !== ")") throw 0; i++; return e; }
+      if (/[a-z]/.test(c || "")) { i++; return (v) => v[c]; }
+      const n = nombre(); if (n) return n;
+      throw 0;
+    }
+    function puissance() { const b = atome(); if (voir() === "^") { i++; const e = facteur(); return (v) => Math.pow(b(v), e(v)); } return b; }
+    function facteur() {
+      if (voir() === "-") { i++; const f = facteur(); return (v) => -f(v); }
+      if (voir() === "+") { i++; return facteur(); }
+      return puissance();
+    }
+    function produit() {
+      let g = facteur();
+      for (;;) {
+        const c = voir();
+        if (c === "*" || c === "/") { i++; const d = facteur(), a = g; g = c === "*" ? (v) => a(v) * d(v) : (v) => a(v) / d(v); }
+        else if (c && /[0-9a-z(.]/.test(c)) { const d = puissance(), a = g; g = (v) => a(v) * d(v); } // multiplication implicite
+        else return g;
+      }
+    }
+    let termes = 0;
+    function somme(top = false) {
+      let g = produit(); if (top) termes = 1;
+      while (voir() === "+" || voir() === "-") { const c = txt[i++], d = produit(), a = g; g = c === "+" ? (v) => a(v) + d(v) : (v) => a(v) - d(v); if (top) termes++; }
+      return g;
+    }
+    try { const f = somme(true); if (i !== txt.length) return null; return { f, termes, parens }; } catch { return null; }
+  };
+  const ms = membres.map(lire);
+  if (ms.some((m) => !m)) return null;
+  return { membres: ms, lettres, equation: ms.length === 2 };
+}
+// Les deux expressions donnent-elles la même valeur pour plusieurs valeurs des lettres ?
+function memesValeurs(fa, fb, lettres, aussiOppose = false) {
+  let essais = 0, egal = 0, oppose = 0;
+  for (let k = 0; k < 7; k++) {
+    const v = {}; for (const l of lettres) v[l] = Math.round((Math.random() * 8 - 4) * 1000) / 1000 + 0.137 * (k + 1);
+    const a = fa(v), b = fb(v);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    essais++;
+    const tol = 1e-7 * Math.max(1, Math.abs(a), Math.abs(b));
+    if (Math.abs(a - b) <= tol) egal++;
+    if (aussiOppose && Math.abs(a + b) <= tol) oppose++;
+  }
+  return essais >= 3 && (egal === essais || (aussiOppose && oppose === essais));
+}
+// rep (élève) est-elle la même expression que att (corrigé) ? Seulement quand le corrigé contient une lettre.
+// On refuse une forme non réduite (plus de termes que le corrigé) ou non développée / non factorisée (parenthèses en trop ou en moins).
+function equivalentAlgebre(rep, att) {
+  if (!/[a-z]/i.test(String(att)) || !/[\d+\-−*×/^=²()]/.test(String(att)) && String(att).trim().length > 1) return false;
+  let r = normAlgebre(rep), t = normAlgebre(att);
+  if (!t.includes("=") && /^[a-z]=/.test(r)) r = r.slice(2);      // « y = 3x + 1 » quand on attend « 3x + 1 »
+  if (!r.includes("=") && /^[a-z]=/.test(t)) t = t.slice(2);
+  const A = lireAlgebre(r), B = lireAlgebre(t);
+  if (!A || !B || A.equation !== B.equation) return false;
+  const lettres = new Set([...A.lettres, ...B.lettres]);
+  if (!lettres.size) return false;
+  if (!A.equation) {
+    const [a] = A.membres, [b] = B.membres;
+    if (a.termes > b.termes || a.parens !== b.parens) return false;
+    return memesValeurs(a.f, b.f, lettres);
+  }
+  // Équation : mêmes membres (dans un sens ou dans l'autre), ou même différence gauche − droite.
+  const [ag, ad] = A.membres, [bg, bd] = B.membres;
+  const dA = (v) => ag.f(v) - ad.f(v), dB = (v) => bg.f(v) - bd.f(v);
+  return (memesValeurs(ag.f, bg.f, lettres) && memesValeurs(ad.f, bd.f, lettres))
+    || (memesValeurs(ag.f, bd.f, lettres) && memesValeurs(ad.f, bg.f, lettres))
+    || memesValeurs(dA, dB, lettres, true);
 }
 const normTexte = (s) => String(s).toLowerCase().replace(/[’']/g, "'").replace(/[.,;:!?«»"()]/g, " ")
   .replace(/^\s*(le|la|les|l'|un|une|des|the|a|an)\s+/, "").replace(/\s+/g, " ").trim();
@@ -1539,11 +1631,17 @@ function correspondance(q, rep, souple = false, durete = 3) {
   if (estChoix(q) || q.type === "ordre" || q.type === "carte") return { ok: rep === q.reponse };
   const a = normaliserNombre(rep), b = normaliserNombre(q.reponse);
   if (!Number.isNaN(a) && !Number.isNaN(b)) return { ok: Math.abs(a - b) <= Math.max(Number(q.tolerance) || 0, 1e-9) };
+  const attendues = [q.reponse, ...(q.reponses_acceptees || [])];
+  for (const att of attendues) {
+    const n = normaliserNombre(att);
+    if (!Number.isNaN(a) && !Number.isNaN(n) && Math.abs(a - n) <= Math.max(Number(q.tolerance) || 0, 1e-9)) return { ok: true };
+    if (equivalentAlgebre(rep, att)) return { ok: true };
+  }
   if (q.type === "numerique") return { ok: false };
   const sansEsp = (x) => normTexte(x).replace(/\s+/g, "");
-  const attendues = [q.reponse, ...(q.reponses_acceptees || [])];
   if (attendues.map(normTexte).includes(normTexte(rep)) || attendues.map(sansEsp).includes(sansEsp(rep))) return { ok: true };
   if (!souple) return { ok: false };
+  if (attendues.every((x) => /\d/.test(String(x)) && lireAlgebre(x))) return { ok: false }; // calcul : pas de « faute de frappe » sur un signe ou un chiffre
   const r = formeSouple(rep);
   for (const att of attendues) {
     const f = formeSouple(att);
@@ -1969,6 +2067,11 @@ function prechauffer(p, quoi) {
   fetch(`/api/profils/${p.id}/prechauffer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quoi, matiere: p.matiere, sujet: p.sujet, dejaVues }) }).catch(() => {});
 }
 
+// Lecture obligatoire avant CHAQUE révision ou examen de la leçon : une lecture complète = une séance débloquée.
+const cleLecture = (p) => `lectureFaite:${p.id}|${p.matiere}|${p.sujet}`;
+function marquerLecture(p) { try { sessionStorage.setItem(cleLecture(p), String(Date.now())); } catch {} }
+function lectureRecente(p) { try { return !!sessionStorage.getItem(cleLecture(p)); } catch { return true; } }
+function consommerLecture(p) { try { sessionStorage.removeItem(cleLecture(p)); } catch {} }
 // Historique d'une leçon : combien de fois faite, quand, et chaque test avec son score.
 function historiqueLecon(p, matiere, lecon) {
   const ici = p.sessions.filter((s) => s.matiere === matiere && s.sujet === lecon && !s.photo);
@@ -2007,7 +2110,7 @@ async function ecranLecon(id, onglet) {
 function diapos(f, matiere) {
   const langue = langueDe(matiere);
   return [
-    { titre: "Introduction", html: `<h2>${esc(f.titre)}</h2>${senseiDit(esc(f.intro))}<p class="aide">Lis chaque diapo, puis appuie sur <strong>Suivant ▶</strong>. Il faut aller jusqu'au bout pour débloquer la révision.</p>` },
+    { titre: "Introduction", html: `<h2>${esc(f.titre)}</h2>${senseiDit(esc(f.intro))}<p class="aide">Lis chaque diapo, puis appuie sur <strong>Suivant ▶</strong>. Sur chaque diapo, réponds à la petite question (non notée) puis <strong>Valider</strong>. Il faut aller jusqu'au bout pour débloquer la révision.</p>` },
     ...f.notions.map((n, i) => ({
       titre: `Notion ${i + 1} / ${f.notions.length}`,
       html: `<h2 class="titre-notion">${esc(n.titre)}</h2><p class="pre gros-texte">${esc(n.explication)}</p>
@@ -2021,9 +2124,26 @@ function diapos(f, matiere) {
         <div class="panel" style="margin:0"><span class="etiquette">PIÈGES</span><ul class="liste-manga">${f.pieges.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div></div>` },
   ];
 }
+// Mini-question d'une diapo (vérifie la compréhension pendant la lecture) : jamais notée, jamais enregistrée.
+function miniQuestionHTML(q, etatQ) {
+  const fait = !!etatQ, choix = q.type === "qcm" || q.type === "vrai_faux";
+  const visuel = `${q.image_svg ? visuelHTML(q.image_svg, "Illustration") : ""}${q.image_url ? imageSiteHTML(q.image_url, "Illustration") : ""}`;
+  const saisie = choix
+    ? `<div class="mini-choix">${q.choix.map((c) => `<button class="btn blanc petit mini-c ${etatQ?.rep === c ? "choisi" : ""} ${fait && c === q.reponse ? "bon" : ""}" data-mini-choix="${esc(c)}" ${fait ? "disabled" : ""}>${esc(c)}</button>`).join("")}</div>`
+    : `<input class="mini-saisie" id="mini-saisie" ${fait ? "disabled" : ""} value="${esc(etatQ?.rep || "")}" placeholder="Ta réponse…" autocomplete="off">`;
+  return `<div class="mini-question ${fait ? (etatQ.ok ? "mini-ok" : "mini-ko") : ""}">
+    <span class="etiquette">🧠 PETITE QUESTION · non notée</span>
+    <p class="gros-texte"><strong>${esc(q.enonce)}</strong></p>${visuel}${saisie}
+    ${fait ? `<div class="mini-retour"><strong>${etatQ.ok ? "✔ Bravo, c'est juste !" : "✘ Pas tout à fait."}</strong> ${etatQ.ok ? "" : `Bonne réponse : <strong>${esc(q.reponse)}</strong>.`}${q.explication ? `<p>${esc(q.explication)}</p>` : ""}</div>`
+      : `<button class="btn rouge petit" id="mini-valider">Valider</button>`}
+  </div>`;
+}
 // Affiche la leçon diapo par diapo. onFin() est appelé la première fois qu'on atteint la dernière diapo.
-function diaporama(zone, f, matiere, { onFin, finHTML, profil }) {
+// minis : une mini-question par diapo (facultatif); il faut la valider pour passer à la diapo suivante.
+function diaporama(zone, f, matiere, { onFin, finHTML, profil, minis = [] }) {
   const liste = [...diapos(f, matiere), { titre: "Bravo !", html: "", fin: true }];
+  const reponsesMini = {}; // diapo → { rep, ok } (gardé seulement le temps de la lecture)
+  const bloque = () => !!minis[i] && !liste[i].fin && !reponsesMini[i];
   let i = 0, finAtteinte = false;
   const temps = chrono(); // temps de lecture de la leçon
   const rendre = async () => {
@@ -2035,14 +2155,32 @@ function diaporama(zone, f, matiere, { onFin, finHTML, profil }) {
       <div class="panel diapo ${d.fin ? "jaune" : ""}" id="diapo">
         <span class="etiquette">${esc(d.titre)}</span>
         ${d.fin ? finHTML() : d.html}
+        ${!d.fin && minis[i] ? miniQuestionHTML(minis[i], reponsesMini[i]) : ""}
       </div>
       <div class="diapo-nav">
         <button class="btn blanc" id="d-prec" ${i === 0 ? "disabled" : ""}>◀ Précédent</button>
         <span class="diapo-compteur">${i + 1} / ${n}</span>
-        ${d.fin ? "" : `<button class="btn rouge" id="d-suiv">${i === n - 2 ? "Terminer la leçon ✔" : "Suivant ▶"}</button>`}
+        ${d.fin ? "" : `<button class="btn rouge" id="d-suiv" ${bloque() ? 'disabled title="Réponds d\'abord à la petite question"' : ""}>${i === n - 2 ? "Terminer la leçon ✔" : "Suivant ▶"}</button>`}
       </div>`;
     $("#d-prec")?.addEventListener("click", () => aller(-1));
     $("#d-suiv")?.addEventListener("click", () => aller(1));
+    // Mini-question : choix ou réponse écrite, puis « Valider » → correction tout de suite (rien n'est enregistré).
+    const q = !d.fin && minis[i];
+    if (q && !reponsesMini[i]) {
+      let choisi = null;
+      zone.querySelectorAll("[data-mini-choix]").forEach((b) => b.addEventListener("click", () => {
+        choisi = b.dataset.miniChoix;
+        zone.querySelectorAll("[data-mini-choix]").forEach((x) => x.classList.toggle("choisi", x === b));
+      }));
+      const valider = () => {
+        const rep = q.type === "qcm" || q.type === "vrai_faux" ? choisi : $("#mini-saisie")?.value;
+        if (rep == null || !String(rep).trim()) return toast("Choisis ou écris une réponse, puis Valider.", true);
+        reponsesMini[i] = { rep, ok: correspondance(q, rep, !/fran/i.test(matiere || "")).ok };
+        rendre();
+      };
+      $("#mini-valider")?.addEventListener("click", valider);
+      $("#mini-saisie")?.addEventListener("keydown", (e) => { if (e.key === "Enter") valider(); });
+    }
     zone.scrollIntoView({ block: "start", behavior: "smooth" });
     if (profil) sync.envoyer({ phase: "lecon", profil: { nom: profil.nom, avatar: profil.avatar }, titre: f.titre, i, n, fin: !!d.fin });
     // Glisser le doigt à gauche / à droite sur mobile
@@ -2051,7 +2189,11 @@ function diaporama(zone, f, matiere, { onFin, finHTML, profil }) {
     el.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
     el.addEventListener("touchend", (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 60) aller(dx < 0 ? 1 : -1); x0 = null; });
   };
-  const aller = (sens) => { const j = i + sens; if (j < 0 || j >= liste.length) return; i = j; rendre(); };
+  const aller = (sens) => {
+    const j = i + sens; if (j < 0 || j >= liste.length) return;
+    if (sens > 0 && bloque()) { toast("🧠 Réponds d'abord à la petite question, puis Valider."); return; }
+    i = j; rendre();
+  };
   const clavier = (e) => {
     if (!document.body.contains(zone)) return document.removeEventListener("keydown", clavier);
     if ($("#dico") || /input|textarea|select/i.test(document.activeElement?.tagName)) return;
@@ -2075,8 +2217,10 @@ async function ongletLecon(p, zone, nouvelle = false) {
   prechauffer(p, "final"); // le test final se prépare pendant la lecture
   diaporama(zone, data.fiche, p.matiere, {
     profil: p,
+    minis: data.miniQuestions || [],
     onFin: async (duree) => {
       etat.dureeLecture = duree;
+      marquerLecture(p); // débloque UNE révision ou UN examen de cette leçon
       try {
         const r = await api(`/profils/${p.id}/resultats`, { method: "POST", body: { type: "lecon", matiere: p.matiere, sujet: p.sujet, duree } });
         Object.assign(p, r.profil); etat.profil = p; if (etat.moi.profil?.id === p.id) etat.moi.profil = r.profil;
@@ -2088,7 +2232,7 @@ async function ongletLecon(p, zone, nouvelle = false) {
         <div class="eclat">BRAVO !</div>
         <h2>Leçon terminée ✔</h2>
         <p>⏱ Temps de lecture : <strong>${fmtDuree(etat.dureeLecture)}</strong>.</p>
-        <p>Tu as lu toute la leçon (${historiqueLecon(p, p.matiere, p.sujet).lecons.length} fois au total). La <strong>révision</strong> est débloquée !</p>
+        <p>Tu as lu toute la leçon (${historiqueLecon(p, p.matiere, p.sujet).lecons.length} fois au total). La <strong>révision</strong> (ou l'examen) est débloquée pour une séance !</p>
         <div class="actions" style="justify-content:center">
           <a class="btn rouge" href="#/profil/${p.id}/test">⚡ Passer à la révision</a>
           <button class="btn blanc" id="lecon-relire">↺ Relire depuis le début</button>
@@ -2113,7 +2257,7 @@ function lignesHistorique(p, tests) {
 async function ongletTest(p, zone) {
   const reg = reglagesDe(p);
   const { lecons, tests } = historiqueLecon(p, p.matiere, p.sujet);
-  const leconLue = lecons.length > 0;
+  const leconLue = lectureRecente(p); // relue juste avant (obligatoire à chaque séance)
   const revisionFaite = tests.some((t) => t.type === "revision");
   const geo = estLeconGeoPays(p.matiere, p.sujet); // test de cartes / drapeaux personnalisable
   // Leçon du manuel : l'examen porte sur le chapitre entier (page du chapitre), plus sur la leçon seule.
@@ -2126,7 +2270,7 @@ async function ongletTest(p, zone) {
       <div class="panel jaune ${leconLue ? "" : "verrou"}"><span class="etiquette">ÉTAPE 2 · RÉVISION</span>
         <h3>⚡ Révision ${no ? "de la leçon " + esc(no) : ""}</h3><p>${reg.nbRevision} questions sur la leçon${no ? " " + esc(no) : ""}. Après chaque réponse : la correction détaillée${/math/i.test(p.matiere) ? " avec la démarche du calcul" : ""}.</p>
         ${leconLue ? `<button class="btn rouge" data-lancer="entrainement">⚡ Commencer la révision</button>`
-          : `<p><strong>🔒 Lis d'abord toute la leçon</strong> (jusqu'à la dernière diapo) pour débloquer la révision.</p><a class="btn rouge" href="#/profil/${p.id}/lecon">📖 Lire la leçon</a>`}</div>
+          : `<p><strong>🔒 Avant chaque révision, relis la leçon</strong> jusqu'à la dernière diapo (avec ses petites questions) : elle débloque une révision ou un examen.</p><a class="btn rouge" href="#/profil/${p.id}/lecon">📖 Lire la leçon</a>`}</div>
       ${chapC ? `<div class="panel ${gC.pret ? "" : "verrou"}"><span class="etiquette">ÉTAPE 3 · EXAMEN DU CHAPITRE</span>
         <h3>⚔️ Examen du chapitre ${chapC.no}</h3><p>Il englobe tout le chapitre « ${esc(chapC.titre)} » : leçons ${chapC.lecons.map((l) => esc(l.no)).join(", ")}.</p>
         <ul class="liste-etapes">${gC.lecons.map((l) => `<li class="${l.revisions ? "fait" : ""}">${l.revisions ? "✅" : "⬜"} ${esc(l.no)} ${esc(l.titre)}${l.revisions ? ` — révision ${l.derniere} %` : ""}</li>`).join("")}</ul>
@@ -2134,7 +2278,8 @@ async function ongletTest(p, zone) {
           : `<p><strong>🔒 Fais une révision de chaque leçon du chapitre</strong> pour débloquer l'examen.</p><a class="btn blanc petit" href="#/profil/${p.id}/chapitre/${chapC.no}">📊 Voir l'évolution du chapitre</a>`}</div>` : `
       <div class="panel ${revisionFaite ? "" : "verrou"}"><span class="etiquette">ÉTAPE 3 · EXAMEN</span>
         <h3>⚔️ Examen final</h3><p>${reg.nbFinal} questions notées sur 100 %, ${reg.minuteur ? "avec minuteur" : "sans minuteur"}, corrigé détaillé à la fin.</p>
-        ${revisionFaite ? `<button class="btn bleu" data-lancer="final">⚔️ Passer l'examen</button>`
+        ${revisionFaite && !leconLue ? `<p><strong>📖 Relis d'abord la leçon</strong> pour débloquer l'examen.</p><a class="btn blanc" href="#/profil/${p.id}/lecon">📖 Lire la leçon</a>`
+          : revisionFaite ? `<button class="btn bleu" data-lancer="final">⚔️ Passer l'examen</button>`
           : `<p><strong>🔒 Fais au moins une révision</strong> pour débloquer l'examen.</p>`}</div>`}
     </div>
     <div class="panel">
@@ -2156,7 +2301,7 @@ async function ongletTest(p, zone) {
     if (enCours) return;
     if (quoi === "final" && chapC) { location.hash = `#/profil/${p.id}/chapitre/${chapC.no}`; return; }
     if (quoi === "final" && !revisionFaite) return toast("🔒 Fais d'abord une révision.", true);
-    if (!leconLue) return toast("🔒 Lis d'abord toute la leçon.", true);
+    if (!lectureRecente(p)) { toast("📖 Avant chaque révision, relis la leçon jusqu'au bout.", true); location.hash = `#/profil/${p.id}/lecon`; return; }
     enCours = true;
     sync.surAction = null;
     sync.envoyer({ phase: "chargement", profil: { nom: p.nom, avatar: p.avatar } });
@@ -2169,7 +2314,7 @@ async function ongletTest(p, zone) {
         const o = optionsGeo(p);
         const data = await api(`/profils/${p.id}/geo-test`, { method: "POST", body: { ...o, quoi: quoi === "final" ? "final" : "revision" } });
         if (!document.body.contains(zone)) return;
-        return demarrerQuiz({ type: quoi === "final" ? "final" : "revision", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: [] });
+        consommerLecture(p); return demarrerQuiz({ type: quoi === "final" ? "final" : "revision", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: [] });
       }
       if (quoi === "final") {
         chargement("Sensei prépare l'examen !", ["Il simule un vrai examen…", "Il choisit des questions sur tes points faibles…", "Il vérifie chaque réponse deux fois…"]);
@@ -2179,7 +2324,7 @@ async function ongletTest(p, zone) {
         finChargement();
         if (!document.body.contains(zone)) return;
         if (data.niveau) toast("📈 " + data.niveau);
-        return demarrerQuiz({ type: "final", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: data.sources });
+        consommerLecture(p); return demarrerQuiz({ type: "final", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: data.sources });
       }
       // Révision : de nouvelles questions à chaque fois (celles déjà vues passent en dernier), dans un ordre différent.
       chargement("Sensei prépare ta révision !", ["Il relit la leçon…", "Il choisit des questions que tu n'as pas encore vues…"]);
@@ -2187,6 +2332,7 @@ async function ongletTest(p, zone) {
       finChargement();
       if (!document.body.contains(zone)) return;
       if (data.niveau) toast("📈 " + data.niveau);
+      consommerLecture(p);
       demarrerQuiz({ type: "revision", questions: melange(data.questions), matiere: p.matiere, sujet: p.sujet, sources: data.sources });
     } catch (e) {
       finChargement(); enCours = false; toast(e.message, true);
@@ -2195,7 +2341,7 @@ async function ongletTest(p, zone) {
   };
   const choixTests = [
     ...(leconLue ? [{ id: "entrainement", label: "⚡ RÉVISION" }] : []),
-    ...(revisionFaite && !chapC ? [{ id: "final", label: "⚔️ EXAMEN" }] : []),
+    ...(leconLue && revisionFaite && !chapC ? [{ id: "final", label: "⚔️ EXAMEN" }] : []),
   ];
   zone.querySelectorAll("[data-lancer]").forEach((b) => b.addEventListener("click", () => lancer(b.dataset.lancer)));
   if (choixTests.length) phasePret(p, "Révision : " + p.sujet, choixTests, lancer);

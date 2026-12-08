@@ -337,3 +337,54 @@ export function demoFinal(matiere, sujet, n = 20, pctQcm = 70, vues = [], opts =
   const b = banque(matiere, sujet);
   return { demo: true, questions: enrichir(selection(preparer(b, pctQcm, n, opts), n, pctQcm, vues, opts.durete), estMaths(b)), sources: [] };
 }
+
+// ---------- Leçon : une nouvelle version à chaque ouverture + une mini-question par diapo ----------
+// Les mini-questions servent seulement à vérifier la compréhension pendant la lecture : jamais notées ni enregistrées.
+const ACCROCHES = [
+  "Nouvelle lecture, nouveaux exemples ! ",
+  "On reprend la mission sous un autre angle. ",
+  "Prêt ? Cette fois, Sensei te montre d'autres exemples. ",
+  "Relis bien : une petite question t'attend sur chaque diapo. ",
+  "Chaque lecture est différente : ouvre l'œil ! ",
+];
+const motsDe = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((m) => m.length > 3);
+const proche = (notion, titre) => {
+  if (!notion || !titre) return 0;
+  const a = new Set(motsDe(notion)), b = motsDe(titre);
+  return b.filter((m) => a.has(m)).length / Math.max(1, b.length);
+};
+const pourMini = (x) => (x.type === "qcm" || x.type === "vrai_faux" || ((x.type === "numerique" || x.type === "ouverte") && String(x.reponse).length <= 30));
+export function versionLecon(l, { matiere, sujet, niveau, avecBanque = true } = {}) {
+  if (!l?.fiche) return l;
+  const b = avecBanque ? banque(matiere, sujet) : null, maths = b && estMaths(b);
+  const generees = maths ? questionsGenerees(b === ALGEBRE ? "algebre" : "fractions", 24, { niveau: niveau || 2 }) : [];
+  const f = l.fiche;
+  // 1. La fiche : accroche différente, exemples maths avec de nouveaux nombres, astuces et pièges dans un autre ordre.
+  const fiche = {
+    ...f,
+    intro: ACCROCHES[Math.floor(Math.random() * ACCROCHES.length)] + (f.intro || ""),
+    notions: (f.notions || []).map((n) => {
+      const g = melange(generees).find((x) => x.notion === n.titre);
+      if (!g) return n;
+      const detail = g.demarche || g.explication;
+      return { ...n, exemple: `${n.exemple}\n\nNouvel exemple : ${g.enonce}${g.type === "qcm" ? ` → ${g.reponse}` : ""}\n${detail}` };
+    }),
+    astuces: melange(f.astuces || []),
+    pieges: melange(f.pieges || []),
+  };
+  // 2. Les mini-questions : une par diapo (introduction, chaque notion, « À retenir »), tirées au hasard.
+  const pool = avecVariantes([...(l.questions || []), ...(b ? preparer(b, 70, 20, { niveau }) : [])].filter(pourMini))
+    .map((x) => ({ ...x, explication: x.explication || "" }));
+  const prises = new Set();
+  const tirer = (titre) => {
+    const libres = melange(pool.filter((x) => !prises.has(x._base)));
+    if (!libres.length) return null;
+    const choisie = (titre && libres.sort((x, y) => proche(y.notion, titre) - proche(x.notion, titre))[0]) || libres[0];
+    const pertinente = !titre || proche(choisie.notion, titre) > 0 ? choisie : libres.find((x) => x.type !== "numerique") || libres[0];
+    prises.add(pertinente._base);
+    const { _base, ...q } = pertinente;
+    return { type: q.type, enonce: q.enonce, choix: q.choix || [], reponse: q.reponse, reponses_acceptees: q.reponses_acceptees || [], tolerance: q.tolerance || 0, explication: q.explication, image_url: q.image_url || "", image_svg: q.image_svg || "" };
+  };
+  const miniQuestions = [tirer(null), ...fiche.notions.map((n) => tirer(n.titre)), tirer(null)];
+  return { ...l, fiche, miniQuestions };
+}

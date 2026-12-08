@@ -16,7 +16,7 @@ import { COSTUMES, svgCostume } from "./costumes.js";
 import { banqueCCQ, estCCQ } from "./ccq-banque.js";
 import { banqueScience, estScience } from "./science-banque.js";
 import { genererTestGeo } from "./geo-banque.js";
-import { demoRevision, demoFinal, demoDico, cleQuestion, estAlgebre } from "./demo.js";
+import { demoRevision, demoFinal, demoDico, cleQuestion, estAlgebre, versionLecon } from "./demo.js";
 import { niveauAlgebre } from "./maths-generateur.js";
 import { devoirsEsc } from "./esc.js";
 
@@ -492,6 +492,13 @@ async function obtenirLecon(p, matiere, sujet, { nouvelle = false } = {}) {
     return l;
   });
 }
+// Ce que reçoit l'élève à chaque ouverture : la leçon (en cache) habillée d'une nouvelle version
+// (accroche, nouveaux exemples, ordre des astuces) et d'une mini-question par diapo (jamais notée).
+function leconPourEleve(p, matiere, sujet, l) {
+  try {
+    return versionLecon(l, { matiere, sujet, niveau: niveauDe(p, matiere, sujet)?.niveau, avecBanque: !getClient() || !!l.demo || leconIntegree(matiere, sujet) });
+  } catch (e) { console.error("Version de leçon :", e.message); return l; }
+}
 // Le test final se prépare pendant que l'élève lit sa leçon; il est consommé une seule fois.
 const finalsPrets = new Map();
 function prechaufferFinal(p, matiere, sujet, dejaVues) {
@@ -694,6 +701,7 @@ async function corriger(p, matiere, items, type = "revision") {
     schema: SCHEMA_CORRECTION,
     content: `Corrige les réponses écrites d'un élève de ${p.annee} en ${matiere}. Pour chaque item, dis si la réponse est correcte sur le fond.
 Accepte les synonymes, les formulations équivalentes, les fautes d'orthographe et de frappe, les accents oubliés ou en trop et un « s » final manquant ou en trop, SAUF en français quand la question évalue justement l'orthographe, la grammaire, les accords ou la conjugaison (alors l'écriture exacte compte).
+En maths, accepte toute écriture équivalente du résultat : « 1x » = « x », « 1a » = « a », « −1x » = « −x », ordre des termes différent (« 2 + 3x » = « 3x + 2 »), signe moins « − » ou « - », virgule ou point décimal, multiplication implicite (« 2x » = « 2 × x »), « x = 5 » = « 5 », fraction équivalente — mais refuse une réponse non développée, non réduite ou non factorisée quand la question le demande.
 Quand tu acceptes une réponse malgré une faute d'orthographe, commence le commentaire par « Attention à l'orthographe : on écrit … » avec la bonne orthographe.
 Quand l'élève a écrit son calcul, il compte dans la note : points = 1 si le résultat final est juste ET le calcul est valable; 0.5 si le résultat est juste mais le calcul est absent, faux ou incohérent, OU si la démarche est bonne mais qu'une petite erreur de calcul fausse le résultat; 0 sinon. Sans calcul demandé : 1 ou 0.
 Donne un commentaire encourageant (1 à 3 phrases) : si c'est faux ou à moitié juste, explique précisément l'erreur (en maths : à quelle ligne de son calcul il se trompe et ce qu'il aurait fallu faire). Réponds dans le même ordre.
@@ -1044,7 +1052,7 @@ async function apiAdmin(req, res, parts) {
     const annee = String(b.annee || "").slice(0, 40), matiere = String(b.matiere || "").slice(0, 100), sujet = String(b.sujet || "").slice(0, 150);
     if (!annee || !matiere || !sujet) return send(res, 400, { erreur: "Choisis une année, une matière et une leçon." });
     const lecteur = { id: "admin-" + annee, nom: "Consultation admin", annee, ecole: "", sessions: [], photos: [], reglages: {} };
-    return send(res, 200, await obtenirLecon(lecteur, matiere, sujet, { nouvelle: !!b.nouvelle }));
+    return send(res, 200, leconPourEleve(lecteur, matiere, sujet, await obtenirLecon(lecteur, matiere, sujet, { nouvelle: !!b.nouvelle })));
   }
 
   // Minuteur des questions pour tous les comptes (ou ceux de ids) : { minuteur, secondesChoix, secondesOuvertes, secondesCalcul, verrou }
@@ -1220,7 +1228,7 @@ async function api(req, res, url) {
     // Leçon (mise en cache) : { nouvelle: true } force une nouvelle version.
     if (parts[2] === "lecon" && m === "POST") {
       const b = await readBody(req);
-      return send(res, 200, await obtenirLecon(p, matiereDe(b), sujetDe(b), { nouvelle: !!b.nouvelle }));
+      return send(res, 200, leconPourEleve(p, matiereDe(b), sujetDe(b), await obtenirLecon(p, matiereDe(b), sujetDe(b), { nouvelle: !!b.nouvelle })));
     }
     // Révision : questions nouvelles à chaque fois (déjà vues en dernier), ordre mélangé.
     if (parts[2] === "revision" && m === "POST") {

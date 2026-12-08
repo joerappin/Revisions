@@ -672,3 +672,15 @@ h3 .pages { font-family: var(--texte, inherit); letter-spacing: 0; }
 .ligne-cloche { display: flex; align-items: center; gap: 6px; }
 .pastille { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--encre); flex: none; }
 .cible-cloche { color: var(--bleu); font-weight: 700; font-size: .9rem; }
+
+/* Mini-question de la leçon (non notée) */
+.mini-question { position: relative; margin-top: 30px; padding: 22px 16px 14px; border: 3px dashed var(--encre); border-radius: 12px; background: #fffbe6; }
+.mini-question.mini-ok { border-style: solid; border-color: #1f9d55; background: #eafaf0; }
+.mini-question.mini-ko { border-style: solid; border-color: #d64545; background: #fdecec; }
+.mini-choix { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.mini-c.choisi { outline: 3px solid var(--encre); background: var(--jaune); }
+.mini-c.bon { background: #1f9d55; color: #fff; }
+.mini-saisie { display: block; width: 100%; max-width: 360px; margin: 10px 0; padding: 10px 12px; font-size: 1.1rem; border: 3px solid var(--encre); border-radius: 10px; }
+.mini-retour { margin-top: 10px; }
+.mini-retour p { margin: 6px 0 0; }
+#d-suiv:disabled { opacity: .45; cursor: not-allowed; }
