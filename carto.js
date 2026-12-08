@@ -1,17 +1,12 @@
 // Cartes « atlas scolaire » générées en SVG à partir des contours réels des pays (Natural Earth, via world-atlas) :
 // pays en couleurs pastel, mer bleue quadrillée, capitales, titre en cartouche, rose des vents, échelle et légende.
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { geoPath, geoNaturalEarth1, geoConicConformal, geoAzimuthalEqualArea, geoGraticule10, geoCentroid, geoArea } from "d3-geo";
 import { feature, neighbors } from "topojson-client";
 import { PAYS, PAYS_PAR_ISO } from "./geo-donnees.js";
 
-const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const lire = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules/world-atlas", f), "utf8"));
-const TOPO_50 = lire("countries-50m.json");
-const MONDE_50 = feature(TOPO_50, TOPO_50.objects.countries).features;
-const MONDE_110 = feature(lire("countries-110m.json"), lire("countries-110m.json").objects.countries).features;
+// Contours fournis par chargerAtlas() (fichiers world-atlas téléchargés seulement quand une carte s'affiche).
+let MONDE_50 = null, MONDE_110 = null, COULEUR_DE = {}, AIRE = {};
+export const atlasPret = () => !!MONDE_50;
 const PAR_NUM = Object.fromEntries(PAYS.map((p) => [p.num, p]));
 
 // ---------- Continents (pour la carte du monde) ----------
@@ -30,7 +25,7 @@ export const COUL_CONTINENT = { "Amérique du Nord": "#f9e79f", "Amérique du Su
 
 // Couleurs pastel des pays (comme dans un atlas) : coloration de graphe, deux pays voisins n'ont jamais la même couleur.
 const PASTELS = ["#f6d7a7", "#f9f0a7", "#cfe8b8", "#f6c9d0", "#dccff0", "#d6eadf"];
-const COULEUR_DE = (() => {
+function couleursPays(TOPO_50) {
   const geoms = TOPO_50.objects.countries.geometries, voisins = neighbors(geoms), couleur = new Array(geoms.length);
   const ordre = geoms.map((_, i) => i).sort((a, b) => voisins[b].length - voisins[a].length);
   for (const i of ordre) {
@@ -39,9 +34,14 @@ const COULEUR_DE = (() => {
     if (couleur[i] < 0) couleur[i] = i % PASTELS.length;
   }
   return Object.fromEntries(geoms.map((g, i) => [g.id, PASTELS[couleur[i]]]));
-})();
+}
 const couleurPays = (id) => COULEUR_DE[id] || PASTELS[0];
-const AIRE = Object.fromEntries(MONDE_50.map((f) => [f.id, geoArea(f)]));
+export function chargerAtlas(topo50, topo110) {
+  MONDE_50 = feature(topo50, topo50.objects.countries).features;
+  MONDE_110 = feature(topo110, topo110.objects.countries).features;
+  COULEUR_DE = couleursPays(topo50);
+  AIRE = Object.fromEntries(MONDE_50.map((f) => [f.id, geoArea(f)]));
+}
 
 // ---------- Régions ----------
 const cadre = (lon1, lon2, lat1, lat2) => {
@@ -50,13 +50,13 @@ const cadre = (lon1, lon2, lat1, lat2) => {
   return { type: "MultiPoint", coordinates: pts };
 };
 const REGIONS = {
-  monde: { titre: "Le monde", w: 960, h: 500, donnees: MONDE_110, proj: () => geoNaturalEarth1(), cadre: { type: "Sphere" }, zone: null,
+  monde: { titre: "Le monde", w: 960, h: 500, get donnees() { return MONDE_110; }, proj: () => geoNaturalEarth1(), cadre: { type: "Sphere" }, zone: null,
     oceans: [["Océan Pacifique", -150, 0], ["Océan Atlantique", -35, 15], ["Océan Indien", 78, -25], ["Océan Arctique", 10, 80], ["Océan Austral", 20, -60], ["Océan Pacifique", 165, 10]] },
-  europe: { titre: "L'Europe politique", w: 800, h: 640, donnees: MONDE_50, proj: () => geoConicConformal().rotate([-12, 0]).parallels([40, 65]), cadre: cadre(-24, 42, 34, 71), zone: "Europe",
+  europe: { titre: "L'Europe politique", w: 800, h: 640, get donnees() { return MONDE_50; }, proj: () => geoConicConformal().rotate([-12, 0]).parallels([40, 65]), cadre: cadre(-24, 42, 34, 71), zone: "Europe",
     oceans: [["Océan Atlantique", -16, 47], ["Mer du Nord", 3.5, 56], ["Mer Méditerranée", 17, 35.6], ["Mer Baltique", 19.5, 57.8], ["Mer Noire", 34, 43.3], ["Mer de Norvège", 2, 67]] },
-  ameriques: { titre: "Les Amériques", w: 620, h: 820, donnees: MONDE_50, proj: () => geoAzimuthalEqualArea().rotate([82, -12]), cadre: cadre(-130, -34, -56, 60), zone: "Amériques",
+  ameriques: { titre: "Les Amériques", w: 620, h: 820, get donnees() { return MONDE_50; }, proj: () => geoAzimuthalEqualArea().rotate([82, -12]), cadre: cadre(-130, -34, -56, 60), zone: "Amériques",
     oceans: [["Océan Pacifique", -110, -10], ["Océan Atlantique", -40, 20], ["Mer des Caraïbes", -76, 14.5], ["Golfe du Mexique", -90, 25]] },
-  afrique: { titre: "L'Afrique politique", w: 720, h: 760, donnees: MONDE_50, proj: () => geoAzimuthalEqualArea().rotate([-18, -2]), cadre: cadre(-19, 53, -36, 38), zone: "Afrique",
+  afrique: { titre: "L'Afrique politique", w: 720, h: 760, get donnees() { return MONDE_50; }, proj: () => geoAzimuthalEqualArea().rotate([-18, -2]), cadre: cadre(-19, 53, -36, 38), zone: "Afrique",
     oceans: [["Océan Atlantique", -12, -5], ["Océan Indien", 62, -15], ["Mer Méditerranée", 18, 35.2], ["Mer Rouge", 38.6, 20.5]] },
 };
 export const REGION_DE_ZONE = { Europe: "europe", "Amériques": "ameriques", Afrique: "afrique" };

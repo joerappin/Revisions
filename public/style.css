@@ -616,3 +616,43 @@ fieldset.sans-cadre:disabled { opacity: .55; }
 #admin-minuteur summary { cursor: pointer; }
 
 .temps-moyens { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 8px 12px; border: 3px solid var(--encre); background: var(--blanc); }
+
+/* ---------- Manuel : chapitres → leçons ---------- */
+.lecon-choisie { background: var(--blanc); border: 3px solid var(--encre); padding: 8px 12px; min-height: 46px; }
+.manuel-details { margin-top: 12px; }
+.manuel-details > summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.manuel { background: var(--blanc); border: 3px solid var(--encre); padding: 10px; margin-top: 6px; }
+.manuel-cherche { margin-bottom: 8px; }
+.manuel-titre { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+.manuel-titre h3 { margin: 0; }
+.table-manuel tbody tr { cursor: pointer; }
+.table-manuel tbody tr:hover { background: var(--jaune); }
+.table-manuel tr.choisie { background: #fff3b0; }
+.table-manuel td.no { font-family: var(--titre); letter-spacing: .04em; white-space: nowrap; width: 1%; padding-right: 12px; }
+.table-manuel td.suivi { font-size: .85rem; white-space: nowrap; }
+.table-manuel td.fl { width: 1%; text-align: right; font-weight: 700; }
+.table-manuel tr.libre td { font-style: italic; }
+@media (max-width: 600px) { .table-manuel td.suivi { white-space: normal; } }
+.manuel-livre { font-weight: 700; font-size: .9rem; margin-bottom: 8px; }
+.pages { font-weight: 400; font-size: .85em; color: var(--gris); white-space: nowrap; }
+h3 .pages { font-family: var(--texte, inherit); letter-spacing: 0; }
+
+/* ---------- Évolution : leçon → révision → examen du chapitre ---------- */
+.etape { display: inline-block; font-size: .8rem; font-weight: 700; padding: 1px 7px; border: 2px solid var(--encre); background: #eee; white-space: nowrap; }
+.etape.ok { background: #c7f2d4; }
+.etape.ko { background: #ffd0d0; }
+.legende-etapes { font-size: .85rem; margin-bottom: 8px; line-height: 1.9; }
+.evolution { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: .85rem; }
+.barre-evol { flex: 1 0 100%; height: 10px; border: 2px solid var(--encre); background: var(--blanc); }
+.barre-evol > div { height: 100%; background: var(--rouge, #e63946); }
+.entete-lecon .evolution { color: var(--blanc); margin-top: 8px; }
+.ligne-examen td { border-top: 3px double var(--encre); background: #f4f0ff; }
+.table-manuel tr.ligne-examen:hover td { background: var(--jaune); }
+.table-evol tbody tr { cursor: default; }
+.table-evol tbody tr:hover { background: transparent; }
+.actions-lecon { white-space: nowrap; text-align: right; }
+.actions-lecon .btn { margin: 2px 0 2px 4px; }
+.liste-etapes { list-style: none; padding: 0; margin: 8px 0 12px; }
+.liste-etapes li { padding: 3px 0; }
+.liste-etapes li.fait { font-weight: 700; }
+@media (max-width: 600px) { .actions-lecon { white-space: normal; } }

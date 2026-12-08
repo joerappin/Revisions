@@ -206,7 +206,8 @@ async function chargerEcoles() {
   if (!etat.ecoles) etat.ecoles = await fetch("/ecoles.json").then((r) => r.json()).catch(() => []);
   return etat.ecoles;
 }
-const bandeauDemo = () => etat.status.ia ? "" :
+// Bandeau « mode démo » : seulement pour l'admin (jamais dans les comptes élèves).
+const bandeauDemo = () => etat.status.ia || !etat.moi.admin ? "" :
   `<div class="demo-bandeau">MODE DÉMO — questions d'exemple seulement. ${etat.moi.admin
     ? `Ajoute une clé API dans <a href="#/parametres">🔑 Paramètres</a>`
     : `L'admin doit ajouter une clé API (<a href="#/admin">🛡 Admin</a> → Clé API)`} pour que Sensei cherche sur internet et crée des révisions sur mesure.</div>`;
@@ -308,6 +309,7 @@ const routes = [
   [/^#\/tel\/(\d+)$/, ecranTelephone, "libre"],
   [/^#\/admin$/, ecranAdmin, "libre"],
   [/^#\/admin\/compte\/(\w+)$/, ecranAdminCompte, "admin"],
+  [/^#\/admin\/programme$/, ecranAdminProgramme, "admin"],
   [/^#\/parametres$/, ecranParametres, "admin"],
   [/^#\/progres$/, () => ecranMobileOnglet("progres"), "compte"],
   [/^#\/photos$/, () => ecranMobileOnglet("photos"), "compte"],
@@ -320,6 +322,7 @@ const routes = [
   [/^#\/profil\/(\w+)\/revision$/, (id) => ecranLecon(id, "lecon"), "compte"],
   [/^#\/profil\/(\w+)\/final$/, (id) => ecranLecon(id, "test"), "compte"],
   [/^#\/profil\/(\w+)\/devoirs$/, ecranDevoirs, "compte"],
+  [/^#\/profil\/(\w+)\/chapitre\/(\d+)$/, ecranChapitre, "compte"],
 ];
 async function router() {
   const h = location.hash || "#/";
@@ -505,6 +508,115 @@ function brancherCombo(input, liste, { source, rendu, choisir, toutSiVide = fals
   }
 }
 
+// ================= Manuel : tableau des chapitres, puis tableau des leçons du chapitre =================
+// opts : { matiere, annee, actuel, choisir(titre), libre (leçon écrite à la main permise),
+//          profil (élève : affiche son évolution), ouvrirExamen(no) (ligne « Examen du chapitre ») }
+function explorateurProgramme(zone, { matiere, annee, actuel = "", choisir, libre = true, profil = null, ouvrirExamen = null }) {
+  const chapitres = programmePour(matiere, annee);
+  const ici = chapitres.find((c) => c.lecons.some((l) => l.titre.toLowerCase() === String(actuel).toLowerCase()));
+  let chap = ici?.no ?? null, texte = "";
+  const livre = manuelPour(matiere, annee);
+  zone.innerHTML = `<div class="manuel">
+      <div class="manuel-livre">${livre ? `📘 ${esc(livre)}` : `📗 Chapitres d'après le programme du ministère (manuel pas encore ajouté)`}</div>
+      ${profil ? `<div class="legende-etapes">Pour chaque leçon : <span class="etape ok">📖 Leçon</span> puis <span class="etape ok">⚡ Révision</span>. Quand toutes les leçons du chapitre sont révisées : <span class="etape ok">⚔️ Examen du chapitre</span>.</div>` : ""}
+      <input class="manuel-cherche" type="search" placeholder="🔎 Chercher une leçon ou un chapitre…" autocomplete="off">
+      <div class="manuel-zone"></div></div>`;
+  const cherche = $(".manuel-cherche", zone), cible = $(".manuel-zone", zone);
+  const toutes = chapitres.flatMap((c) => c.lecons);
+  const estActuelle = (l) => l.titre.toLowerCase() === String(actuel).toLowerCase();
+  const colonnes = profil ? "<th>📖 Leçon</th><th>⚡ Révision</th>" : "";
+  const cellules = (l) => {
+    if (!profil) return "";
+    const g = progresLecon(profil, matiere, l.titre);
+    return `<td class="suivi">${g.lue ? `<span class="etape ok">✔ lue${g.lue > 1 ? ` ${g.lue}×` : ""}</span>` : `<span class="etape">à lire</span>`}</td>
+      <td class="suivi">${g.revisions ? `<span class="etape ${g.derniere >= 60 ? "ok" : "ko"}">${g.derniere} %</span>${g.revisions > 1 ? ` <span class="aide">(${g.revisions}×, max ${g.meilleure} %)</span>` : ""}` : `<span class="etape">${g.lue ? "à faire" : "🔒"}</span>`}</td>`;
+  };
+  const ligneLecon = (l, avecChap = false) => `<tr data-lecon="${esc(l.titre)}" class="${estActuelle(l) ? "choisie" : ""}">
+      <td class="no">${l.no}</td><td><strong>${esc(l.titre)}</strong>${pagesHTML(l.pages)}${avecChap ? `<br><span class="aide">Chapitre ${l.chapitre} : ${esc(chapitres[l.chapitre - 1].titre)}</span>` : ""}</td>
+      ${cellules(l)}<td class="fl">${estActuelle(l) ? "✔" : "▶"}</td></tr>`;
+  const ligneExamen = (c) => {
+    const g = progresChapitre(profil, matiere, c), manque = g.lecons.filter((l) => !l.revisions);
+    return `<tr data-examen="${c.no}" class="ligne-examen"><td class="no">⚔️</td>
+      <td><strong>Examen du chapitre ${c.no}</strong> <span class="aide">— leçons ${c.lecons[0].no} à ${c.lecons.at(-1).no}</span></td>
+      <td class="suivi" colspan="2">${g.examens.length ? `<span class="etape ${g.derniereNote >= 60 ? "ok" : "ko"}">${g.derniereNote} %</span> <span class="aide">(${g.examens.length} examen${g.examens.length > 1 ? "s" : ""}, max ${g.meilleure} %)</span>`
+        : g.pret ? `<span class="etape ok">✅ prêt à passer</span>` : `<span class="etape">🔒 révise encore ${manque.map((l) => l.no).join(", ")}</span>`}</td>
+      <td class="fl">▶</td></tr>`;
+  };
+  const rendre = () => {
+    const t = sansAccents(texte.trim());
+    if (!chapitres.length && !t) { cible.innerHTML = `<p class="vide">Pas encore de chapitres pour cette matière : écris ta leçon dans la recherche.</p>`; return; }
+    if (t) {
+      const res = toutes.filter((l) => sansAccents(`${l.no} ${l.titre} ${chapitres[l.chapitre - 1].titre}`).includes(t));
+      const exacte = res.some((l) => sansAccents(l.titre) === t);
+      cible.innerHTML = `<div class="table-scroll"><table class="historique table-manuel"><thead><tr><th>N°</th><th>Leçon</th>${colonnes}<th></th></tr></thead><tbody>
+        ${res.map((l) => ligneLecon(l, true)).join("")}
+        ${libre && !exacte ? `<tr data-lecon="${esc(texte.trim())}" class="libre"><td class="no">✏️</td><td>Réviser « <strong>${esc(texte.trim())}</strong> » (leçon hors manuel)</td>${profil ? "<td></td><td></td>" : ""}<td class="fl">▶</td></tr>` : ""}
+        ${!res.length && !libre ? `<tr><td colspan="5" class="vide">Aucune leçon trouvée.</td></tr>` : ""}</tbody></table></div>`;
+      return;
+    }
+    if (chap == null) {
+      cible.innerHTML = `<div class="table-scroll"><table class="historique table-manuel"><thead><tr><th>Chapitre</th><th>Titre</th><th>${profil ? "Évolution" : "Leçons"}</th><th></th></tr></thead><tbody>
+        ${chapitres.map((c) => `<tr data-chap="${c.no}" class="${ici?.no === c.no ? "choisie" : ""}"><td class="no">Chapitre ${c.no}</td><td><strong>${esc(c.titre)}</strong>${pagesHTML(c.pages)}</td>
+          <td class="suivi">${profil ? evolutionChapitre(progresChapitre(profil, matiere, c)) : `${c.lecons.length} leçon${c.lecons.length > 1 ? "s" : ""}`}</td><td class="fl">▶</td></tr>`).join("")}
+        </tbody></table></div>`;
+      return;
+    }
+    const c = chapitres[chap - 1];
+    cible.innerHTML = `<div class="manuel-titre"><button type="button" class="btn blanc petit" data-retour>◀ Tous les chapitres</button>
+        <h3>Chapitre ${c.no} : ${esc(c.titre)}${pagesHTML(c.pages)}</h3></div>
+      <div class="table-scroll"><table class="historique table-manuel"><thead><tr><th>N°</th><th>Leçon</th>${colonnes}<th></th></tr></thead><tbody>
+        ${c.lecons.map((l) => ligneLecon(l)).join("")}
+        ${profil && ouvrirExamen ? ligneExamen(c) : ""}</tbody></table></div>`;
+  };
+  cherche.addEventListener("input", () => { texte = cherche.value; rendre(); });
+  cherche.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); cible.querySelector("tr[data-lecon]")?.click(); } });
+  cible.addEventListener("click", (e) => {
+    if (e.target.closest("[data-retour]")) { chap = null; return rendre(); }
+    const tr = e.target.closest("tr[data-chap], tr[data-lecon], tr[data-examen]");
+    if (!tr) return;
+    if (tr.dataset.examen) return ouvrirExamen(Number(tr.dataset.examen));
+    if (tr.dataset.chap) { chap = Number(tr.dataset.chap); return rendre(); }
+    actuel = tr.dataset.lecon;
+    cherche.value = texte = "";
+    chap = chapitres.find((c) => c.lecons.some(estActuelle))?.no ?? null;
+    choisir(actuel);
+    rendre();
+  });
+  rendre();
+}
+// Pages du manuel en bout de ligne : « (p. 28-33) ».
+const pagesHTML = (pages) => (pages ? ` <span class="pages">(${esc(pages)})</span>` : "");
+// ---------- Évolution de l'élève : leçon lue → révision de la leçon → examen du chapitre ----------
+const titreChapitre = (c) => `Chapitre ${c.no} : ${c.titre}`;
+function progresLecon(p, matiere, titre) {
+  const { lecons, tests } = historiqueLecon(p, matiere, titre);
+  const revs = tests.filter((t) => t.type === "revision");
+  return { lue: lecons.length, revisions: revs.length, derniere: revs.at(-1)?.pourcentage ?? null, meilleure: revs.length ? Math.max(...revs.map((r) => r.pourcentage)) : null };
+}
+function progresChapitre(p, matiere, c) {
+  const lecons = c.lecons.map((l) => ({ ...l, ...progresLecon(p, matiere, l.titre) }));
+  const examens = p.sessions.filter((s) => s.type === "final" && s.matiere === matiere && s.sujet === titreChapitre(c));
+  return {
+    lecons, examens, lues: lecons.filter((l) => l.lue).length, revisees: lecons.filter((l) => l.revisions).length,
+    pret: lecons.every((l) => l.revisions), derniereNote: examens.at(-1)?.pourcentage ?? null,
+    meilleure: examens.length ? Math.max(...examens.map((e) => e.pourcentage)) : null,
+  };
+}
+// Barre d'évolution d'un chapitre : chaque leçon lue et révisée, puis l'examen.
+function evolutionChapitre(g) {
+  const n = g.lecons.length, faits = g.lues + g.revisees + (g.examens.length ? 1 : 0), total = 2 * n + 1;
+  return `<div class="evolution"><div class="barre-evol"><div style="width:${Math.round((faits / total) * 100)}%"></div></div>
+    <span>📖 ${g.lues}/${n}</span> <span>⚡ ${g.revisees}/${n}</span>
+    <span>⚔️ ${g.examens.length ? `<strong class="${g.derniereNote >= 60 ? "ok" : "ko"}">${g.derniereNote} %</strong>` : g.pret ? "prêt" : "🔒"}</span></div>`;
+}
+// « 2.1 Reconnaître… » avec le chapitre en dessous.
+function etiquetteLecon(matiere, annee, sujet) {
+  const no = numeroLecon(matiere, annee, sujet);
+  const c = no ? programmePour(matiere, annee)[parseInt(no, 10) - 1] : null;
+  const l = c?.lecons.find((x) => x.no === no);
+  return sujet ? `<strong>${no ? esc(no) + " " : ""}${esc(sujet)}</strong>${pagesHTML(l?.pages)}${c ? `<br><span class="aide">Chapitre ${c.no} : ${esc(c.titre)}${pagesHTML(c.pages)}</span>` : `<br><span class="aide">Leçon hors manuel</span>`}` : `<span class="aide">Aucune leçon choisie</span>`;
+}
+
 // ================= Écran : formulaire de profil =================
 async function ecranFormulaire(p) {
   const v = p || { nom: "", ecole: "", ville: "", annee: "1re secondaire", avatar: "pics-0" };
@@ -684,7 +796,7 @@ function graphique(sessions) {
       ${s.length > 1 ? `<text x="${x(s.length - 1)}" y="${H - 12}" text-anchor="end" font-size="11" fill="#6b6b6b">${fmtDate(s.at(-1).date)}</text>` : ""}
     </svg>`;
 }
-const libType = (s) => s.type === "final" ? "Examen" : s.type === "lecon" ? "Leçon" : s.photo ? "Révision photo" : "Révision";
+const libType = (s) => s.type === "final" ? (s.chapitre ? "Examen du chapitre" : "Examen") : s.type === "lecon" ? "Leçon" : s.photo ? "Révision photo" : "Révision";
 function resumeReglages(r) {
   return `${r.minuteur ? `⏱ ${r.secondesChoix} s (choix) / ${r.secondesOuvertes} s (ouvertes) / ${r.secondesCalcul} s (calcul en maths)` : "⏱ sans minuteur"} · ${r.nbRevision} questions en révision · ${r.nbFinal} à l'examen · ${r.pctQcm} % QCM / ${100 - r.pctQcm} % ouvertes · maths : ${100 - r.pctQcmMaths} % ouvertes avec calcul · 🎯 dureté révision ${r.dureteRevision}/5, examen ${r.dureteFinal}/5`;
 }
@@ -736,13 +848,14 @@ const S = {
       <div class="mission">
         <div><label for="m-matiere">1. Matière</label>
           <select id="m-matiere"><option value="">— Choisis ta matière —</option>${listeM.map((m) => `<option ${m === p.matiere ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></div>
-        <div><label for="m-sujet">2. Leçon</label>
-          <div class="auto combo">
-            <input id="m-sujet" value="${esc(p.sujet || "")}" placeholder="Choisis dans la liste ou écris ta leçon" autocomplete="off">
-            <button type="button" class="combo-btn" id="m-sujet-btn" aria-label="Voir toutes les leçons">▼</button>
-            <ul class="auto-liste" id="m-sujet-liste" hidden></ul>
-          </div></div>
+        <div><label>2. Leçon</label>
+          <div class="lecon-choisie" id="m-lecon-choisie">${etiquetteLecon(p.matiere, p.annee, p.sujet)}</div>
+          <input type="hidden" id="m-sujet" value="${esc(p.sujet || "")}"></div>
       </div>
+      <details class="manuel-details" id="m-manuel-details" ${p.sujet ? "" : "open"} ${p.matiere ? "" : "hidden"}>
+        <summary>📚 Le manuel : chapitres et leçons</summary>
+        <div id="m-manuel"></div>
+      </details>
       <p class="aide" style="color:#111;margin-top:8px" id="resume-lecon"></p>
       <div class="actions">
         <button class="btn rouge" data-go="lecon">📖 Ouvrir la leçon</button>
@@ -786,7 +899,7 @@ const S = {
           <div class="photo">
             <img src="/photos/${esc(ph.fichier)}" alt="Photo de cours" data-desc="${esc(ph.description || "")}" loading="lazy">
             ${lectureSeule ? "" : `<button class="suppr" data-suppr="${ph.id}" title="Supprimer">×</button>`}
-            <div class="leg"><strong>${esc(ph.matiere)}</strong>${ph.sujet ? " · " + esc(ph.sujet) : ""}<br>${ph.description ? "✅ analysée" : etat.status.ia ? "⚠️ non analysée" : "mode démo"}</div>
+            <div class="leg"><strong>${esc(ph.matiere)}</strong>${ph.sujet ? " · " + esc(ph.sujet) : ""}<br>${ph.description ? "✅ analysée" : etat.status.ia ? "⚠️ non analysée" : etat.moi.admin ? "mode démo" : ""}</div>
           </div>`).join("") : `<p class="vide">Aucune photo pour l'instant.</p>`}
       </div>
     </div>`,
@@ -807,31 +920,29 @@ function brancherProfil(p, recharger) {
     if (!selM) return;
     const ok = !!(selM.value && inS.value.trim());
     app.querySelectorAll("[data-go]").forEach((b) => (b.disabled = b.dataset.go === "devoirs" || b.dataset.go === "photo" ? !selM.value : !ok));
-    inS.disabled = !selM.value;
-    $("#m-sujet-btn").disabled = !selM.value;
+    $("#m-lecon-choisie").innerHTML = etiquetteLecon(selM.value, p.annee, inS.value.trim());
     $("#resume-lecon").innerHTML = ok ? resumeLecon(p, selM.value, inS.value.trim()) : "";
     $("#mission-aide").hidden = ok;
   };
-  if (selM) {
-    brancherCombo(inS, $("#m-sujet-liste"), {
-      toutSiVide: true,
-      bouton: $("#m-sujet-btn"),
-      source: async (texte) => {
-        const tous = sujetsPour(selM.value);
-        const t = sansAccents(texte);
-        return t ? tous.filter((s) => sansAccents(s).includes(t)) : tous;
-      },
-      rendu: (s) => esc(s),
-      choisir: (s) => { inS.value = s; sauverMission(); },
+  // Le manuel de la matière : tableau des chapitres, puis des leçons du chapitre choisi.
+  const dessinerManuel = () => {
+    $("#m-manuel-details").hidden = !selM.value;
+    if (!selM.value) return;
+    explorateurProgramme($("#m-manuel"), {
+      matiere: selM.value, annee: p.annee, actuel: inS.value,
+      profil: p, ouvrirExamen: (no) => (location.hash = `#/profil/${p.id}/chapitre/${no}`),
+      choisir: (titre) => { inS.value = titre; majMission(); sauverMission(); },
     });
+  };
+  if (selM) {
     selM.addEventListener("change", () => {
       inS.value = "";
-      inS.disabled = $("#m-sujet-btn").disabled = !selM.value; // actif tout de suite, sans attendre l'enregistrement
+      majMission();
       sauverMission();
-      if (selM.value) inS.focus(); // ouvre la liste des leçons
+      dessinerManuel();
+      $("#m-manuel-details").open = true;
     });
-    inS.addEventListener("input", majMission);
-    inS.addEventListener("change", sauverMission);
+    dessinerManuel();
     majMission();
     app.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", async () => {
       await sauverMission();
@@ -1012,6 +1123,7 @@ function leconsApprises(p) {
     const cle = s.matiere + "|" + s.sujet;
     if (!groupes.has(cle)) groupes.set(cle, { matiere: s.matiere, sujet: s.sujet, lectures: [], revisions: [], examens: [] });
     const g = groupes.get(cle);
+    if (s.chapitre) g.chapitre = s.chapitre; // examen d'un chapitre entier
     (s.type === "lecon" ? g.lectures : s.type === "final" ? g.examens : g.revisions).push(s);
   }
   return [...groupes.values()].sort((a, b) => String(b.lectures.at(-1)?.date || "").localeCompare(String(a.lectures.at(-1)?.date || "")));
@@ -1025,7 +1137,14 @@ function contenuMesLecons(p) {
   const lp = photos.filter((l) => !f || l.matiere === f);
   if (!toutes.length && !photos.length) return `<p class="vide">Tu n'as encore appris aucune leçon. Choisis une matière et une leçon dans l'accueil !</p>`;
   const moy = (arr) => fmtPct(moyenneDe(arr));
-  return puceFiltres(matieres, f) + `<div class="grille-lecons">${liste.map((l) => `
+  return puceFiltres(matieres, f) + `<div class="grille-lecons">${liste.map((l) => l.chapitre ? `
+    <div class="carte-lecon carte-examen">
+      ${badgeMatiere(l.matiere)}
+      <h3>⚔️ Examen — ${esc(l.sujet)}</h3>
+      <div>⚔️ ${l.examens.length} examen${l.examens.length > 1 ? "s" : ""} (moy. ${moy(l.examens)}) · dernier : <strong>${l.examens.at(-1).pourcentage} %</strong></div>
+      <div class="aide">⏱ Temps moyen : ${fmtDuree(dureeMoyenne(l.examens))}</div>
+      <div class="actions" style="margin-top:10px"><button class="btn petit" data-ouvrir-chapitre="${esc(l.matiere)}|${l.chapitre}">📊 Voir le chapitre</button></div>
+    </div>` : `
     <div class="carte-lecon ${l.lectures.length ? "" : "non-lue"}">
       ${badgeMatiere(l.matiere)}
       <h3>${esc(l.sujet)}</h3>
@@ -1049,8 +1168,15 @@ async function ecranMesLecons() {
       <p>${leconsApprises(p).filter((l) => l.lectures.length).length} leçon(s) lue(s) · ${(p.leconsPhoto || []).length} leçon(s) en photo</p></div>
     <div class="panel"><span class="etiquette">PAR MATIÈRE</span><div id="zone-lecons">${contenuMesLecons(p)}</div></div>`;
   $("#zone-lecons").addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-ouvrir-lecon], [data-ouvrir-photo]");
+    const b = e.target.closest("[data-ouvrir-lecon], [data-ouvrir-photo], [data-ouvrir-chapitre]");
     if (!b) return;
+    if (b.dataset.ouvrirChapitre) {
+      const [matiere, no] = b.dataset.ouvrirChapitre.split("|");
+      Object.assign(p, await api("/profils/" + p.id, { method: "PUT", body: { matiere } }));
+      etat.profil = p; if (etat.moi.profil?.id === p.id) etat.moi.profil = p;
+      location.hash = `#/profil/${p.id}/chapitre/${no}`;
+      return;
+    }
     if (b.dataset.ouvrirPhoto) {
       const [matiere, idPhoto] = b.dataset.ouvrirPhoto.split("|");
       Object.assign(p, await api("/profils/" + p.id, { method: "PUT", body: { matiere } }));
@@ -1324,11 +1450,11 @@ async function chargerCarteInteractive(zone, url, auChoix) {
 const fmtPoints = (x) => String(Math.round(x * 10) / 10).replace(".", ",");
 
 // ================= Quiz (révision et test final) =================
-function demarrerQuiz({ type, questions, matiere, sujet, sources, photo = false }) {
+function demarrerQuiz({ type, questions, matiere, sujet, sources, photo = false, chapitre = null }) {
   if (!questions?.length) { toast("Aucune question reçue, réessaie.", true); return; }
   const reg = reglagesDe(etat.profil);
   etat.quiz = {
-    type, matiere, sujet, sources, reg, photo, i: 0, reponses: [], calculs: [], resultats: [], indices: [], triches: [], temps: chrono(),
+    type, matiere, sujet, sources, reg, photo, chapitre, i: 0, reponses: [], calculs: [], resultats: [], indices: [], triches: [], temps: chrono(),
     questions: questions.map((q) => ({ ...q, choix: q.type === "qcm" ? melange(q.choix) : q.choix, melanges: q.type === "ordre" ? melange(q.elements) : [] })),
   };
   afficherQuestion();
@@ -1558,7 +1684,7 @@ async function terminerQuiz() {
   const erreurs = [...new Set(res.filter((r) => !r.ok).map((r) => r.q.notion))];
   let enregistre;
   try {
-    enregistre = await api(`/profils/${p.id}/resultats`, { method: "POST", body: { type: z.type, matiere: z.matiere, sujet: z.sujet, score, total, erreurs, photo: z.photo, duree, details: res.map((x) => detailDe(x.q, x.rep, x.ok, x.commentaire, { calcul: x.calcul, points: x.points, orthographe: x.orthographe, indice_vu: x.indice_vu, triche: x.triche })) } });
+    enregistre = await api(`/profils/${p.id}/resultats`, { method: "POST", body: { type: z.type, matiere: z.matiere, sujet: z.sujet, chapitre: z.chapitre, score, total, erreurs, photo: z.photo, duree, details: res.map((x) => detailDe(x.q, x.rep, x.ok, x.commentaire, { calcul: x.calcul, points: x.points, orthographe: x.orthographe, indice_vu: x.indice_vu, triche: x.triche })) } });
     etat.profil = enregistre.profil;
   } catch (e) { toast("Résultat non enregistré : " + e.message, true); }
   if (z.type === "revision") sessionStorage.setItem("dejaVues", JSON.stringify(z.questions.map((q) => q.enonce)));
@@ -1581,14 +1707,15 @@ async function terminerQuiz() {
       <div style="margin-top:18px">${senseiDit(esc(message), pct >= 60 ? "joie" : "triste")}</div>
       ${erreurs.length ? `<p><strong>Notions à retravailler :</strong> ${erreurs.map(esc).join(", ")}</p>` : ""}
       <div class="actions">
-        ${z.photo ? `<a class="btn rouge" href="#/profil/${p.id}/photo">📸 Mes leçons en photo</a>` : `
+        ${z.photo ? `<a class="btn rouge" href="#/profil/${p.id}/photo">📸 Mes leçons en photo</a>` : z.chapitre ? `
+        <a class="btn bleu" href="#/profil/${p.id}/chapitre/${z.chapitre}">⚔️ Retour au chapitre ${z.chapitre}</a>` : `
         <a class="btn bleu" href="#/profil/${p.id}/test">⚔️ Retour aux révisions et à l'historique</a>
         <a class="btn rouge" href="#/profil/${p.id}/lecon">📖 Revoir la leçon</a>`}
         <a class="btn blanc" href="#/">🏠 Accueil</a>
       </div>
     </div>
     <div class="panel"><span class="etiquette">${z.type === "final" ? "CORRIGÉ DÉTAILLÉ" : "TES RÉPONSES ET LES CORRECTIONS"}</span>
-      <p class="aide">Tu pourras revoir cette évaluation quand tu veux dans l'onglet ⚔️ Révision (bouton 👁 Revoir).</p>
+      <p class="aide">Tu pourras revoir cette évaluation quand tu veux ${z.chapitre ? "sur la page du chapitre" : "dans l'onglet ⚔️ Révision"} (bouton 👁 Revoir).</p>
       ${res.map((x, i) => detailCorrection(detailDe(x.q, x.rep, x.ok, x.commentaire, { calcul: x.calcul, points: x.points, orthographe: x.orthographe, indice_vu: x.indice_vu, triche: x.triche }), { numero: i + 1 })).join("")}
     </div>
     ${sourcesHTML(z.sources)}`;
@@ -1676,7 +1803,7 @@ async function ecranLecon(id, onglet) {
     ${bandeauDemo()}
     <div class="panel noir entete-lecon">
       <span class="etiquette">${esc(p.matiere.toUpperCase())}</span>
-      <h1 style="color:var(--jaune)">${esc(p.sujet || "Leçon en photo")}</h1>
+      <h1 style="color:var(--jaune)">${p.sujet ? (numeroLecon(p.matiere, p.annee, p.sujet) ? esc(numeroLecon(p.matiere, p.annee, p.sujet)) + " " : "") + esc(p.sujet) : "Leçon en photo"}</h1>
       <p>${esc(p.annee)}${p.sujet ? " · " + resumeLecon(p, p.matiere, p.sujet) : ""}</p>
     </div>
     <nav class="onglets-lecon">${ONGLETS_LECON.map(([o, lib]) => `<a href="#/profil/${p.id}/${o}" class="${o === onglet ? "actif" : ""}">${lib}</a>`).join("")}</nav>
@@ -1801,25 +1928,33 @@ async function ongletTest(p, zone) {
   const leconLue = lecons.length > 0;
   const revisionFaite = tests.some((t) => t.type === "revision");
   const geo = estLeconGeoPays(p.matiere, p.sujet); // test de cartes / drapeaux personnalisable
-  if (leconLue) prechauffer(p, "final");
+  // Leçon du manuel : l'examen porte sur le chapitre entier (page du chapitre), plus sur la leçon seule.
+  const chapC = chapitreDeLecon(p.matiere, p.annee, p.sujet), no = numeroLecon(p.matiere, p.annee, p.sujet);
+  const gC = chapC ? progresChapitre(p, p.matiere, chapC) : null;
+  if (leconLue && !chapC) prechauffer(p, "final");
   zone.innerHTML = `
     ${geo ? panneauOptionsGeo(p) : ""}
     <div class="deux">
       <div class="panel jaune ${leconLue ? "" : "verrou"}"><span class="etiquette">ÉTAPE 2 · RÉVISION</span>
-        <h3>⚡ Révision</h3><p>${reg.nbRevision} questions sur la leçon. Après chaque réponse : la correction détaillée${/math/i.test(p.matiere) ? " avec la démarche du calcul" : ""}.</p>
+        <h3>⚡ Révision ${no ? "de la leçon " + esc(no) : ""}</h3><p>${reg.nbRevision} questions sur la leçon${no ? " " + esc(no) : ""}. Après chaque réponse : la correction détaillée${/math/i.test(p.matiere) ? " avec la démarche du calcul" : ""}.</p>
         ${leconLue ? `<button class="btn rouge" data-lancer="entrainement">⚡ Commencer la révision</button>`
           : `<p><strong>🔒 Lis d'abord toute la leçon</strong> (jusqu'à la dernière diapo) pour débloquer la révision.</p><a class="btn rouge" href="#/profil/${p.id}/lecon">📖 Lire la leçon</a>`}</div>
+      ${chapC ? `<div class="panel ${gC.pret ? "" : "verrou"}"><span class="etiquette">ÉTAPE 3 · EXAMEN DU CHAPITRE</span>
+        <h3>⚔️ Examen du chapitre ${chapC.no}</h3><p>Il englobe tout le chapitre « ${esc(chapC.titre)} » : leçons ${chapC.lecons.map((l) => esc(l.no)).join(", ")}.</p>
+        <ul class="liste-etapes">${gC.lecons.map((l) => `<li class="${l.revisions ? "fait" : ""}">${l.revisions ? "✅" : "⬜"} ${esc(l.no)} ${esc(l.titre)}${l.revisions ? ` — révision ${l.derniere} %` : ""}</li>`).join("")}</ul>
+        ${gC.pret ? `<a class="btn bleu" href="#/profil/${p.id}/chapitre/${chapC.no}">⚔️ Aller à l'examen du chapitre</a>`
+          : `<p><strong>🔒 Fais une révision de chaque leçon du chapitre</strong> pour débloquer l'examen.</p><a class="btn blanc petit" href="#/profil/${p.id}/chapitre/${chapC.no}">📊 Voir l'évolution du chapitre</a>`}</div>` : `
       <div class="panel ${revisionFaite ? "" : "verrou"}"><span class="etiquette">ÉTAPE 3 · EXAMEN</span>
         <h3>⚔️ Examen final</h3><p>${reg.nbFinal} questions notées sur 100 %, ${reg.minuteur ? "avec minuteur" : "sans minuteur"}, corrigé détaillé à la fin.</p>
         ${revisionFaite ? `<button class="btn bleu" data-lancer="final">⚔️ Passer l'examen</button>`
-          : `<p><strong>🔒 Fais au moins une révision</strong> pour débloquer l'examen.</p>`}</div>
+          : `<p><strong>🔒 Fais au moins une révision</strong> pour débloquer l'examen.</p>`}</div>`}
     </div>
     <div class="panel">
       <span class="etiquette">HISTORIQUE</span>
       <div class="stats" style="margin-bottom:14px">
         <div class="stat rev"><div class="val">${lecons.length}</div><div class="lib">leçon${lecons.length > 1 ? "s" : ""} lue${lecons.length > 1 ? "s" : ""}</div></div>
         <div class="stat"><div class="val">${tests.filter((t) => t.type === "revision").length}</div><div class="lib">révisions</div></div>
-        <div class="stat"><div class="val">${tests.filter((t) => t.type === "final").length}</div><div class="lib">examens</div></div>
+        ${chapC ? "" : `<div class="stat"><div class="val">${tests.filter((t) => t.type === "final").length}</div><div class="lib">examens</div></div>`}
         <div class="stat"><div class="val">${fmtPct(moyenneDe(tests))}</div><div class="lib">moyenne</div></div>
       </div>
       <p>${leconLue ? `📖 Leçon lue <strong>${lecons.length} fois</strong> : ${lecons.map((l) => fmtDate(l.date)).join(", ")}.` : `📖 Leçon pas encore lue.`}</p>
@@ -1831,6 +1966,7 @@ async function ongletTest(p, zone) {
   let enCours = false;
   const lancer = async (quoi) => {
     if (enCours) return;
+    if (quoi === "final" && chapC) { location.hash = `#/profil/${p.id}/chapitre/${chapC.no}`; return; }
     if (quoi === "final" && !revisionFaite) return toast("🔒 Fais d'abord une révision.", true);
     if (!leconLue) return toast("🔒 Lis d'abord toute la leçon.", true);
     enCours = true;
@@ -1871,10 +2007,86 @@ async function ongletTest(p, zone) {
   };
   const choixTests = [
     ...(leconLue ? [{ id: "entrainement", label: "⚡ RÉVISION" }] : []),
-    ...(revisionFaite ? [{ id: "final", label: "⚔️ EXAMEN" }] : []),
+    ...(revisionFaite && !chapC ? [{ id: "final", label: "⚔️ EXAMEN" }] : []),
   ];
   zone.querySelectorAll("[data-lancer]").forEach((b) => b.addEventListener("click", () => lancer(b.dataset.lancer)));
   if (choixTests.length) phasePret(p, "Révision : " + p.sujet, choixTests, lancer);
+  else sync.envoyer({ phase: "attente" });
+}
+
+// Le chapitre d'une leçon du manuel (ou null pour une leçon écrite à la main).
+function chapitreDeLecon(matiere, annee, sujet) {
+  const s = String(sujet || "").toLowerCase();
+  return programmePour(matiere, annee).find((c) => c.lecons.some((l) => l.titre.toLowerCase() === s)) || null;
+}
+
+// ---------- Page d'un chapitre : évolution des leçons et examen du chapitre entier ----------
+async function ecranChapitre(id, noTxt) {
+  const p = etat.profil?.id === id ? etat.profil : await chargerProfil(id);
+  etat.profil = p;
+  const c = programmePour(p.matiere, p.annee)[Number(noTxt) - 1];
+  if (!p.matiere || !c) { location.hash = "#/profil/" + p.id; return; }
+  await reprendreSync(p);
+  const reg = reglagesDe(p), g = progresChapitre(p, p.matiere, c), titre = titreChapitre(c);
+  const manque = g.lecons.filter((l) => !l.revisions);
+  app.innerHTML = `
+    ${bandeauDemo()}
+    <div class="actions" style="margin:0 0 16px"><a class="btn blanc petit" href="#/profil/${p.id}">◀ Ma mission</a></div>
+    <div class="panel noir entete-lecon">
+      <span class="etiquette">${esc(p.matiere.toUpperCase())} · ${esc(manuelPour(p.matiere, p.annee) || p.annee)}</span>
+      <h1 style="color:var(--jaune)">Chapitre ${c.no} : ${esc(c.titre)}${pagesHTML(c.pages)}</h1>
+      ${evolutionChapitre(g)}
+    </div>
+    <div class="panel">
+      <span class="etiquette">📊 ÉVOLUTION DU CHAPITRE</span>
+      <div class="table-scroll"><table class="historique table-manuel table-evol"><thead><tr><th>N°</th><th>Leçon</th><th>📖 Leçon</th><th>⚡ Révision</th><th></th></tr></thead><tbody>
+        ${g.lecons.map((l) => `<tr>
+          <td class="no">${esc(l.no)}</td><td><strong>${esc(l.titre)}</strong>${pagesHTML(l.pages)}</td>
+          <td class="suivi">${l.lue ? `<span class="etape ok">✔ lue${l.lue > 1 ? ` ${l.lue}×` : ""}</span>` : `<span class="etape">à lire</span>`}</td>
+          <td class="suivi">${l.revisions ? `<span class="etape ${l.derniere >= 60 ? "ok" : "ko"}">${l.derniere} %</span>${l.revisions > 1 ? ` <span class="aide">(${l.revisions}×, max ${l.meilleure} %)</span>` : ""}` : `<span class="etape">${l.lue ? "à faire" : "🔒"}</span>`}</td>
+          <td class="actions-lecon">
+            <button class="btn blanc petit" data-aller="${esc(l.titre)}|lecon">📖 Leçon</button>
+            ${l.lue ? `<button class="btn rouge petit" data-aller="${esc(l.titre)}|test">⚡ Réviser</button>` : ""}</td></tr>`).join("")}
+        <tr class="ligne-examen"><td class="no">⚔️</td><td><strong>Examen du chapitre ${c.no}</strong> <span class="aide">— toutes les leçons</span></td>
+          <td class="suivi" colspan="2">${g.examens.length ? `<span class="etape ${g.derniereNote >= 60 ? "ok" : "ko"}">${g.derniereNote} %</span> <span class="aide">(${g.examens.length}×, max ${g.meilleure} %)</span>` : g.pret ? `<span class="etape ok">✅ prêt</span>` : `<span class="etape">🔒</span>`}</td><td></td></tr>
+      </tbody></table></div>
+    </div>
+    <div class="panel ${g.pret ? "jaune" : "verrou"}">
+      <span class="etiquette">⚔️ EXAMEN DU CHAPITRE ${c.no}</span>
+      <h3>Examen : Chapitre ${c.no} — ${esc(c.titre)}</h3>
+      <p>${reg.nbFinal} questions sur <strong>tout le chapitre</strong> (${c.lecons.map((l) => esc(l.no)).join(", ")}), notées sur 100 %, ${reg.minuteur ? "avec minuteur" : "sans minuteur"}, corrigé détaillé à la fin.</p>
+      ${g.pret ? `<button class="btn bleu" id="lancer-examen">⚔️ Passer l'examen du chapitre</button>`
+        : `<p><strong>🔒 Il reste à réviser :</strong> ${manque.map((l) => `${esc(l.no)} ${esc(l.titre)}`).join(" · ")}.</p><p class="aide">Fais au moins une révision de chaque leçon pour débloquer l'examen du chapitre.</p>`}
+    </div>
+    <div class="panel">
+      <span class="etiquette">HISTORIQUE DES EXAMENS DU CHAPITRE</span>
+      ${g.examens.length ? `<div class="table-scroll"><table class="historique"><thead><tr><th>#</th><th>Date</th><th>Type</th><th>Score</th><th>Durée</th><th></th></tr></thead><tbody>
+        ${lignesHistorique(p, g.examens)}</tbody></table></div>` : `<p class="vide">Aucun examen du chapitre pour l'instant.</p>`}
+    </div>`;
+  app.querySelectorAll("[data-aller]").forEach((b) => b.addEventListener("click", async () => {
+    const [sujet, onglet] = b.dataset.aller.split("|");
+    Object.assign(p, await api("/profils/" + p.id, { method: "PUT", body: { matiere: p.matiere, sujet } }));
+    etat.profil = p; if (etat.moi.profil?.id === p.id) etat.moi.profil = p;
+    location.hash = `#/profil/${p.id}/${onglet}`;
+  }));
+  let enCours = false;
+  const lancer = async () => {
+    if (enCours || !g.pret) return;
+    enCours = true;
+    sync.surAction = null;
+    sync.envoyer({ phase: "chargement", profil: { nom: p.nom, avatar: p.avatar } });
+    chargement("Sensei prépare l'examen du chapitre !", [`Chapitre ${c.no} : ${c.titre}`, "Il mélange des questions de toutes les leçons…", "Il simule un vrai examen…"]);
+    try {
+      const frais = await api("/profils/" + p.id);
+      for (const x of [p, etat.profil]) if (x?.id === p.id) Object.assign(x, { reglages: frais.reglages, minuteurAdmin: frais.minuteurAdmin, questionsAdmin: frais.questionsAdmin });
+      const data = await api(`/profils/${p.id}/examen-chapitre`, { method: "POST", body: { matiere: p.matiere, chapitre: titre, lecons: c.lecons.map((l) => l.titre) } });
+      finChargement();
+      if (!document.body.contains(app.querySelector("#lancer-examen"))) return;
+      demarrerQuiz({ type: "final", questions: data.questions, matiere: p.matiere, sujet: titre, sources: data.sources, chapitre: c.no });
+    } catch (e) { finChargement(); enCours = false; toast(e.message, true); }
+  };
+  $("#lancer-examen")?.addEventListener("click", lancer);
+  if (g.pret) phasePret(p, "Examen : " + titre, [{ id: "final", label: "⚔️ EXAMEN DU CHAPITRE" }], lancer);
   else sync.envoyer({ phase: "attente" });
 }
 
@@ -2481,6 +2693,7 @@ async function ecranAdmin() {
       <div class="entete-profil">
         <h1 style="color:var(--jaune);flex:1">Avancement des comptes</h1>
         <div class="actions" style="margin:0">
+          <a class="btn petit" href="#/admin/programme">📚 Programme & leçons</a>
           <a class="btn petit" href="#/parametres">🔑 Clé API & réseau</a>
           <a class="btn blanc petit" href="/api/admin/sauvegarde" download>💾 Sauvegarder</a>
           <label class="btn blanc petit" style="cursor:pointer">📥 Restaurer<input type="file" id="admin-restaurer" accept=".json,application/json" hidden></label>
@@ -2570,6 +2783,56 @@ async function ecranAdmin() {
     const t = sansAccents(e.target.value.trim());
     app.querySelectorAll("[data-filtre]").forEach((el) => (el.style.display = !t || el.dataset.filtre.includes(t) ? "" : "none"));
   });
+}
+
+// Admin : consulter toutes les leçons, classées comme dans le manuel, pour n'importe quelle année et matière.
+async function ecranAdminProgramme() {
+  const ch = (etat.adminProg ||= { annee: "1re secondaire", matiere: "Mathématique" });
+  app.innerHTML = `
+    <div class="actions" style="margin:0 0 16px"><a class="btn blanc petit" href="#/admin">◀ Espace admin</a></div>
+    <div class="panel noir"><span class="etiquette">📚 PROGRAMME & LEÇONS</span>
+      <h1 style="color:var(--jaune)">Consulter les leçons</h1>
+      <p>Toutes les leçons, classées par chapitre comme dans le manuel. Choisis une année et une matière, puis un chapitre et une leçon pour la lire.</p></div>
+    <div class="panel jaune"><div class="mission">
+      <div><label for="ap-annee">Année</label><select id="ap-annee">${ANNEES.map((a) => `<option ${a === ch.annee ? "selected" : ""}>${a}</option>`).join("")}</select></div>
+      <div><label for="ap-matiere">Matière</label><select id="ap-matiere"></select></div></div>
+      <div id="ap-manuel" style="margin-top:12px"></div></div>
+    <div id="ap-lecon"></div>`;
+  const selA = $("#ap-annee"), selM = $("#ap-matiere"), zoneL = $("#ap-lecon");
+  const ouvrir = async (sujet, nouvelle = false) => {
+    ch.sujet = sujet;
+    const no = numeroLecon(ch.matiere, ch.annee, sujet);
+    zoneL.innerHTML = `<div class="panel noir entete-lecon"><span class="etiquette">${esc(ch.matiere.toUpperCase())} · ${esc(ch.annee)}</span>
+        <h1 style="color:var(--jaune)">${no ? esc(no) + " " : ""}${esc(sujet)}</h1></div>
+      <div id="ap-diapos"><div class="tel-centre"><div class="sensei grand">${senseiSVG("joie")}</div><h2>Sensei prépare la leçon…</h2></div></div>`;
+    zoneL.scrollIntoView({ behavior: "smooth", block: "start" });
+    let data;
+    try { data = await api("/admin/lecon", { method: "POST", body: { annee: ch.annee, matiere: ch.matiere, sujet, nouvelle } }); }
+    catch (e) { $("#ap-diapos").innerHTML = `<div class="panel">${senseiDit(esc(e.message), "triste")}</div>`; return; }
+    if (ch.sujet !== sujet || !document.body.contains(zoneL)) return;
+    const zone = $("#ap-diapos");
+    diaporama(zone, data.fiche, ch.matiere, {
+      finHTML: () => `<div class="tel-centre"><h2>Fin de la leçon ✔</h2>
+        <div class="actions" style="justify-content:center">
+          <button class="btn blanc" data-ap="relire">↺ Relire depuis le début</button>
+          ${data.demo ? "" : `<button class="btn blanc" data-ap="nouvelle">↻ Nouvelle version</button>`}
+        </div></div>${sourcesHTML(data.sources)}`,
+    });
+    zone.onclick = (e) => {
+      const b = e.target.closest("[data-ap]");
+      if (b?.dataset.ap === "relire") ouvrir(sujet);
+      else if (b?.dataset.ap === "nouvelle") ouvrir(sujet, true);
+    };
+  };
+  const dessiner = () => {
+    const liste = matieresPour(ch.annee);
+    if (!liste.includes(ch.matiere)) ch.matiere = liste.find((m) => /math/i.test(m)) || liste[0];
+    selM.innerHTML = liste.map((m) => `<option ${m === ch.matiere ? "selected" : ""}>${esc(m)}</option>`).join("");
+    explorateurProgramme($("#ap-manuel"), { matiere: ch.matiere, annee: ch.annee, actuel: ch.sujet || "", choisir: (s) => ouvrir(s) });
+  };
+  selA.addEventListener("change", () => { ch.annee = selA.value; ch.sujet = ""; zoneL.innerHTML = ""; dessiner(); });
+  selM.addEventListener("change", () => { ch.matiere = selM.value; ch.sujet = ""; zoneL.innerHTML = ""; dessiner(); });
+  dessiner();
 }
 
 async function ecranAdminCompte(id) {

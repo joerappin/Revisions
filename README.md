@@ -14,7 +14,7 @@ Le terminal affiche l'adresse à ouvrir, par ex. `http://192.168.2.114:3000`, su
 
 ## ReviZ sur le Wi-Fi et par internet (mode actuel)
 
-- **Partout (internet)** : **https://joerappin.github.io/Revisions/** redirige vers le site (tunnel Cloudflare gratuit vers le Mac).
+- **Partout (internet)** : **https://joerappin.github.io/Reviz/** redirige vers le site (tunnel Cloudflare gratuit vers le Mac).
 - **Sur le Wi-Fi de la maison** : **http://MacBook-Air-de-Joe.local:3000** (ou l'adresse numérique du Mac, ex. http://192.168.2.122:3000).
 - Deux services démarrent à l'ouverture de session, indépendants l'un de l'autre :
   - `com.reviz.local` → `en-local.sh` : récupère la dernière version sur GitHub, empêche la veille, lance le serveur et le relance s'il ne répond plus;
@@ -26,7 +26,7 @@ Le terminal affiche l'adresse à ouvrir, par ex. `http://192.168.2.114:3000`, su
 
 Le site tourne sur [Render](https://render.com) grâce au fichier `render.yaml` :
 
-1. Ouvre **https://render.com/deploy?repo=https://github.com/joerappin/Revisions**, connecte-toi avec GitHub.
+1. Ouvre **https://render.com/deploy?repo=https://github.com/joerappin/Reviz**, connecte-toi avec GitHub.
 2. Remplis `ADMIN_EMAIL` et `ADMIN_PASSWORD` (le compte admin du site), et `ANTHROPIC_API_KEY` si tu veux l'IA. Valide (offre *Starter* avec disque, environ 7 $/mois : le plan gratuit efface les comptes à chaque redémarrage).
 3. Le site est en ligne à l'adresse affichée par Render (ex. `https://reviz.onrender.com`). Le QR code du téléphone utilise automatiquement cette adresse.
 4. **Transférer les profils et la progression** : sur l'ordinateur, 🛡 Admin → **💾 Sauvegarder** ; sur le site en ligne, 🛡 Admin → **📥 Restaurer** avec ce fichier.

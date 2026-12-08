@@ -1,9 +1,9 @@
 #!/bin/zsh
-# ReviZ en ligne gratuitement : serveur local + tunnel Cloudflare, et lien fixe https://joerappin.github.io/Revisions/
+# ReviZ en ligne gratuitement : serveur local + tunnel Cloudflare, et lien fixe https://joerappin.github.io/Reviz/
 # qui redirige vers l'adresse du tunnel (mise à jour à chaque démarrage). Lancé au démarrage du Mac par launchd.
 DIR="${0:A:h}"; cd "$DIR"
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin"
-REPO="joerappin/Revisions"; LOG="$DIR/data"; mkdir -p "$LOG"
+REPO="joerappin/Reviz"; LOG="$DIR/data"; mkdir -p "$LOG"
 
 # Récupère la dernière version publiée sur GitHub (les comptes, dans data/, ne sont jamais sur GitHub)
 AVANT=$(git rev-parse HEAD:package-lock.json 2>/dev/null)

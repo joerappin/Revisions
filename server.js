@@ -636,12 +636,24 @@ async function revisionFraiche(p, matiere, sujet) {
   return { ...lecon, questions, niveau: niveauDe(p, matiere, sujet)?.texte || "" };
 }
 
-async function genererFinal(p, matiere, sujet, dejaVuesClient = []) {
+// Examen d'un chapitre entier (« Chapitre 2 : … ») : questions réparties sur toutes ses leçons (2.1, 2.2, 2.3…).
+async function genererExamenChapitre(p, matiere, titre, lecons) {
+  const reg = reglagesDe(p), n = reg.nbFinal;
+  if (!getClient() || lecons.every((l) => leconIntegree(matiere, l))) {
+    // Sans IA : on pioche dans chaque leçon à parts égales.
+    const parts = lecons.map((_, i) => Math.floor(n / lecons.length) + (i < n % lecons.length ? 1 : 0));
+    const qs = lecons.flatMap((l, i) => parts[i] ? demoFinal(matiere, l, parts[i], pctPour(reg, matiere), vuesDe(p, matiere, titre), { durete: reg.dureteFinal }).questions.slice(0, parts[i]) : []);
+    return { demo: true, questions: qs, sources: [] };
+  }
+  return genererFinal(p, matiere, titre, [], { lecons });
+}
+
+async function genererFinal(p, matiere, sujet, dejaVuesClient = [], { lecons = null } = {}) {
   const reg = reglagesDe(p);
   const dejaVues = [...new Set([...(dejaVuesClient || []), ...enonces(p, matiere, sujet)])];
-  if (!getClient() || leconIntegree(matiere, sujet)) return demoFinal(matiere, sujet, reg.nbFinal, pctPour(reg, matiere), vuesDe(p, matiere, sujet), { niveau: niveauDe(p, matiere, sujet)?.niveau, durete: reg.dureteFinal });
+  if (!lecons && (!getClient() || leconIntegree(matiere, sujet))) return demoFinal(matiere, sujet, reg.nbFinal, pctPour(reg, matiere), vuesDe(p, matiere, sujet), { niveau: niveauDe(p, matiere, sujet)?.niveau, durete: reg.dureteFinal });
   const n = reg.nbFinal, rep = repartition(n, pctPour(reg, matiere));
-  const rech = await recherche(p.annee, matiere, sujet);
+  const rech = await recherche(p.annee, matiere, lecons ? `${sujet} (${lecons.join(" ; ")})` : sujet);
   const content = [
     ...imagesProfil(p, matiere, sujet),
     {
@@ -651,7 +663,10 @@ async function genererFinal(p, matiere, sujet, dejaVuesClient = []) {
 Notes de recherche sur le sujet :
 ${rech.notes}
 
-Crée le TEST FINAL sur « ${sujet} » (${matiere}, ${p.annee}), comme une simulation d'examen noté sur 100 %.
+${lecons ? `Crée l'EXAMEN DU CHAPITRE « ${sujet} » (${matiere}, ${p.annee}), comme une simulation d'examen noté sur 100 %.
+Il couvre TOUTES les leçons du chapitre, avec à peu près le même nombre de questions pour chacune, et quelques questions qui combinent plusieurs leçons :
+${lecons.map((l) => "- " + l).join("\n")}
+Pour chaque question, le champ notion commence par le titre de la leçon concernée.` : `Crée le TEST FINAL sur « ${sujet} » (${matiere}, ${p.annee}), comme une simulation d'examen noté sur 100 %.`}
 Couvre toutes les notions du sujet au niveau attendu par la Progression des apprentissages; si une épreuve ministérielle existe pour ce niveau, imite son style.
 ${consignesQuestions(n, rep, matiere, reg.dureteFinal)}
 Insiste sur les notions faibles de l'élève.
@@ -1017,6 +1032,16 @@ async function apiAdmin(req, res, parts) {
     return send(res, 200, { ok: true, fichiers: n, comptes: db.profils.length });
   }
 
+  // Consultation d'une leçon du programme par l'admin, sans compte élève : { annee, matiere, sujet, nouvelle }.
+  // Même cache que les élèves, sous un lecteur « admin » propre à l'année.
+  if (parts[1] === "lecon" && m === "POST") {
+    const b = await readBody(req);
+    const annee = String(b.annee || "").slice(0, 40), matiere = String(b.matiere || "").slice(0, 100), sujet = String(b.sujet || "").slice(0, 150);
+    if (!annee || !matiere || !sujet) return send(res, 400, { erreur: "Choisis une année, une matière et une leçon." });
+    const lecteur = { id: "admin-" + annee, nom: "Consultation admin", annee, ecole: "", sessions: [], photos: [], reglages: {} };
+    return send(res, 200, await obtenirLecon(lecteur, matiere, sujet, { nouvelle: !!b.nouvelle }));
+  }
+
   // Minuteur des questions pour tous les comptes (ou ceux de ids) : { minuteur, secondesChoix, secondesOuvertes, secondesCalcul, verrou }
   if (parts[1] === "minuteur" && m === "POST") {
     const b = await readBody(req);
@@ -1218,6 +1243,17 @@ async function api(req, res, url) {
       marquerVues(p, matiereDe(b), sujetDe(b), questions);
       return send(res, 200, { ...f, questions, niveau: niveauDe(p, matiereDe(b), sujetDe(b))?.texte || "" });
     }
+    // Examen d'un chapitre entier : { matiere, chapitre: "Chapitre 2 : …", lecons: ["Reconnaître…", …] }.
+    if (parts[2] === "examen-chapitre" && m === "POST") {
+      const b = await readBody(req);
+      const titre = String(b.chapitre || "").slice(0, 150);
+      const lecons = (Array.isArray(b.lecons) ? b.lecons : []).map((l) => String(l).slice(0, 150)).filter(Boolean).slice(0, 12);
+      if (!titre || !lecons.length) return send(res, 400, { erreur: "Chapitre ou leçons manquants." });
+      const f = await genererExamenChapitre(p, matiereDe(b), titre, lecons);
+      const questions = melanger(f.questions);
+      marquerVues(p, matiereDe(b), titre, questions);
+      return send(res, 200, { ...f, questions });
+    }
     // Leçons en photo : liste, création, lecture, suppression.
     if (parts[2] === "lecons-photo") {
       p.leconsPhoto ||= [];
@@ -1259,6 +1295,7 @@ async function api(req, res, url) {
       const total = type === "lecon" ? 0 : Math.max(1, Number(b.total) || 1), score = type === "lecon" ? 0 : Math.max(0, Math.min(total, Number(b.score) || 0));
       const s = {
         id: newId(), type, photo: !!b.photo,
+        chapitre: type === "final" && Number.isInteger(Number(b.chapitre)) && Number(b.chapitre) > 0 ? Number(b.chapitre) : null, // examen d'un chapitre entier
         matiere: String(b.matiere || "").slice(0, 100), sujet: String(b.sujet || "").slice(0, 150),
         score, total, pourcentage: type === "lecon" ? null : Math.round((score / total) * 100),
         duree: Math.max(0, Math.min(6 * 3600, Math.round(Number(b.duree) || 0))) || null, // temps actif en secondes (leçon, révision ou examen)

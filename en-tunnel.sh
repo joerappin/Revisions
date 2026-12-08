@@ -1,10 +1,10 @@
 #!/bin/zsh
 # Accès par internet : tunnel Cloudflare gratuit vers le serveur local (lancé à part par en-local.sh).
-# Le lien fixe https://joerappin.github.io/Revisions/ est mis à jour avec l'adresse du tunnel.
+# Le lien fixe https://joerappin.github.io/Reviz/ est mis à jour avec l'adresse du tunnel.
 # Si le tunnel ne répond plus (3 essais, toutes les 30 s), il est relancé seul : le site local n'est jamais coupé.
 DIR="${0:A:h}"; cd "$DIR"
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-REPO="joerappin/Revisions"; LOG="$DIR/data"; mkdir -p "$LOG"
+REPO="joerappin/Reviz"; LOG="$DIR/data"; mkdir -p "$LOG"
 
 until curl -s -m 5 -o /dev/null -f http://localhost:3000/api/status; do sleep 3; done   # attend le serveur local
 : > "$LOG/tunnel.log"; rm -f "$LOG/adresse-internet.txt"
