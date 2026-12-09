@@ -684,3 +684,5 @@ h3 .pages { font-family: var(--texte, inherit); letter-spacing: 0; }
 .mini-retour { margin-top: 10px; }
 .mini-retour p { margin: 6px 0 0; }
 #d-suiv:disabled { opacity: .45; cursor: not-allowed; }
+.ref-manuel { display: inline-block; margin: 0 0 6px; padding: 4px 10px; border: 2px solid var(--encre); border-radius: 8px; background: #eef4ff; font-weight: 700; font-size: .95rem; }
+.badge-cloche.vu { background: #6b6b6b; }

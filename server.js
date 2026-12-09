@@ -18,6 +18,7 @@ import { banqueScience, estScience } from "./science-banque.js";
 import { genererTestGeo } from "./geo-banque.js";
 import { demoRevision, demoFinal, demoDico, cleQuestion, estAlgebre, versionLecon } from "./demo.js";
 import { niveauAlgebre } from "./maths-generateur.js";
+import { aLeconManuel } from "./manuel-maths.js";
 import { devoirsEsc } from "./esc.js";
 
 // Appwrite Cloud : le serveur tourne dans une Function (pas de listen, télécommande via Appwrite Realtime).
@@ -492,8 +493,8 @@ async function obtenirLecon(p, matiere, sujet, { nouvelle = false } = {}) {
     return l;
   });
 }
-// Ce que reçoit l'élève à chaque ouverture : la leçon (en cache) habillée d'une nouvelle version
-// (accroche, nouveaux exemples, ordre des astuces) et d'une mini-question par diapo (jamais notée).
+// Ce que reçoit l'élève à chaque ouverture : la leçon (celle du manuel quand elle existe)
+// et une question test par page, liée à la page (jamais notée).
 function leconPourEleve(p, matiere, sujet, l) {
   try {
     return versionLecon(l, { matiere, sujet, niveau: niveauDe(p, matiere, sujet)?.niveau, avecBanque: !getClient() || !!l.demo || leconIntegree(matiere, sujet) });
@@ -548,7 +549,7 @@ Si une partie de la photo est illisible, n'invente rien : base-toi seulement sur
 }
 
 // Leçons intégrées qui suivent un programme officiel : utilisées même avec une clé API.
-const leconIntegree = (matiere, sujet) => (estCCQ(matiere) && !!banqueCCQ(sujet)) || (estScience(matiere) && !!banqueScience(sujet));
+const leconIntegree = (matiere, sujet) => (estCCQ(matiere) && !!banqueCCQ(sujet)) || (estScience(matiere) && !!banqueScience(sujet)) || aLeconManuel(matiere, sujet);
 
 // ---------- Routes IA ----------
 async function genererRevision(p, matiere, sujet) {

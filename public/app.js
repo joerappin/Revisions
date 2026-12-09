@@ -520,6 +520,12 @@ const cloche = {
     if (Date.now() - this.quand < 10 * 60 * 1000) return;
     this.quand = Date.now();
     try { this.donnees = (await api("/profils/" + p.id + "/esc")).devoirs || []; } catch { this.donnees = []; }
+    // À chaque connexion, la liste des devoirs à venir s'ouvre d'elle-même (même s'ils ont déjà été vus).
+    const cleVue = "clocheMontree:" + p.id;
+    if (this.donnees.length && !sessionStorage.getItem(cleVue) && !document.body.classList.contains("mode-tel")) {
+      try { sessionStorage.setItem(cleVue, "1"); } catch {}
+      this.ouvert = true;
+    }
     if ($("#cloche-esc")) this.dessiner(p);
   },
   dessiner(p) {
@@ -529,7 +535,8 @@ const cloche = {
     if (!liste.length) { zone.innerHTML = ""; return; }
     const vus = this.vus();
     const nouveaux = liste.filter((d) => !vus.has(String(d.id))).length;
-    zone.innerHTML = `<button type="button" class="btn-cloche" title="Devoirs et évaluations à venir">🔔${nouveaux ? `<span class="badge-cloche">${nouveaux}</span>` : ""}</button>
+    // Le nombre de devoirs à venir reste toujours affiché (rouge s'il y en a de nouveaux, gris sinon).
+    zone.innerHTML = `<button type="button" class="btn-cloche" title="Devoirs et évaluations à venir">🔔<span class="badge-cloche ${nouveaux ? "" : "vu"}">${liste.length}</span></button>
       <div class="panneau-cloche" ${this.ouvert ? "" : "hidden"}>
         <div class="titre-cloche">📅 À venir (Espace famille)</div>
         ${liste.map((d, i) => {
@@ -538,13 +545,13 @@ const cloche = {
             <span class="quand-cloche">${esc(quandEsc(d.date))}${d.evaluation ? ` <strong class="eval-cloche">ÉVALUATION</strong>` : ""}</span>
             <span class="ligne-cloche"><span class="pastille" style="background:${esc(d.couleur || "#999")}"></span><strong>${esc(d.matiere)}</strong></span>
             <span>${esc(d.titre)}</span>${d.note ? `<span class="aide">${esc(d.note)}</span>` : ""}
-            ${c ? `<span class="cible-cloche">➜ Réviser : ${esc(c.libelle)}</span>` : ""}</button>`;
+            ${c ? `<span class="cible-cloche">➜ ${c.lecon ? "Ouvrir la leçon" : "Réviser"} : ${esc(c.libelle)}</span>` : ""}</button>`;
         }).join("")}
       </div>`;
     zone.querySelector(".btn-cloche").addEventListener("click", (e) => {
       e.stopPropagation();
       this.ouvert = !this.ouvert;
-      if (this.ouvert) { this.marquerVus(liste.map((d) => String(d.id))); this.dessiner(p); this.ouvert = true; zone.querySelector(".panneau-cloche").hidden = false; zone.querySelector(".badge-cloche")?.remove(); }
+      if (this.ouvert) { this.marquerVus(liste.map((d) => String(d.id))); this.dessiner(p); }
       else zone.querySelector(".panneau-cloche").hidden = true;
     });
     zone.querySelector(".panneau-cloche").addEventListener("click", async (e) => {
@@ -566,6 +573,7 @@ document.addEventListener("click", (e) => {
 
 async function seDeconnecter() {
   if (!confirm("Se déconnecter ?")) return;
+  try { Object.keys(sessionStorage).filter((k) => k.startsWith("clocheMontree:")).forEach((k) => sessionStorage.removeItem(k)); } catch {}
   await api("/auth/deconnexion", { method: "POST" }).catch(() => {});
   sync.fermer();
   etat.moi.profil = null; etat.profil = null;
@@ -2067,11 +2075,6 @@ function prechauffer(p, quoi) {
   fetch(`/api/profils/${p.id}/prechauffer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quoi, matiere: p.matiere, sujet: p.sujet, dejaVues }) }).catch(() => {});
 }
 
-// Lecture obligatoire avant CHAQUE révision ou examen de la leçon : une lecture complète = une séance débloquée.
-const cleLecture = (p) => `lectureFaite:${p.id}|${p.matiere}|${p.sujet}`;
-function marquerLecture(p) { try { sessionStorage.setItem(cleLecture(p), String(Date.now())); } catch {} }
-function lectureRecente(p) { try { return !!sessionStorage.getItem(cleLecture(p)); } catch { return true; } }
-function consommerLecture(p) { try { sessionStorage.removeItem(cleLecture(p)); } catch {} }
 // Historique d'une leçon : combien de fois faite, quand, et chaque test avec son score.
 function historiqueLecon(p, matiere, lecon) {
   const ici = p.sessions.filter((s) => s.matiere === matiere && s.sujet === lecon && !s.photo);
@@ -2110,7 +2113,7 @@ async function ecranLecon(id, onglet) {
 function diapos(f, matiere) {
   const langue = langueDe(matiere);
   return [
-    { titre: "Introduction", html: `<h2>${esc(f.titre)}</h2>${senseiDit(esc(f.intro))}<p class="aide">Lis chaque diapo, puis appuie sur <strong>Suivant ▶</strong>. Sur chaque diapo, réponds à la petite question (non notée) puis <strong>Valider</strong>. Il faut aller jusqu'au bout pour débloquer la révision.</p>` },
+    { titre: "Introduction", html: `${f.reference ? `<p class="ref-manuel">📘 ${esc(f.reference)}</p>` : ""}<h2>${esc(f.titre)}</h2>${senseiDit(esc(f.intro))}<p class="aide">Lis chaque diapo, puis appuie sur <strong>Suivant ▶</strong>. En bas de chaque page, réponds à la question test (non notée) puis <strong>Valider</strong>. Il faut aller jusqu'au bout pour débloquer la révision.</p>` },
     ...f.notions.map((n, i) => ({
       titre: `Notion ${i + 1} / ${f.notions.length}`,
       html: `<h2 class="titre-notion">${esc(n.titre)}</h2><p class="pre gros-texte">${esc(n.explication)}</p>
@@ -2132,7 +2135,7 @@ function miniQuestionHTML(q, etatQ) {
     ? `<div class="mini-choix">${q.choix.map((c) => `<button class="btn blanc petit mini-c ${etatQ?.rep === c ? "choisi" : ""} ${fait && c === q.reponse ? "bon" : ""}" data-mini-choix="${esc(c)}" ${fait ? "disabled" : ""}>${esc(c)}</button>`).join("")}</div>`
     : `<input class="mini-saisie" id="mini-saisie" ${fait ? "disabled" : ""} value="${esc(etatQ?.rep || "")}" placeholder="Ta réponse…" autocomplete="off">`;
   return `<div class="mini-question ${fait ? (etatQ.ok ? "mini-ok" : "mini-ko") : ""}">
-    <span class="etiquette">🧠 PETITE QUESTION · non notée</span>
+    <span class="etiquette">🧠 QUESTION TEST DE LA PAGE · non notée</span>
     <p class="gros-texte"><strong>${esc(q.enonce)}</strong></p>${visuel}${saisie}
     ${fait ? `<div class="mini-retour"><strong>${etatQ.ok ? "✔ Bravo, c'est juste !" : "✘ Pas tout à fait."}</strong> ${etatQ.ok ? "" : `Bonne réponse : <strong>${esc(q.reponse)}</strong>.`}${q.explication ? `<p>${esc(q.explication)}</p>` : ""}</div>`
       : `<button class="btn rouge petit" id="mini-valider">Valider</button>`}
@@ -2160,7 +2163,7 @@ function diaporama(zone, f, matiere, { onFin, finHTML, profil, minis = [] }) {
       <div class="diapo-nav">
         <button class="btn blanc" id="d-prec" ${i === 0 ? "disabled" : ""}>◀ Précédent</button>
         <span class="diapo-compteur">${i + 1} / ${n}</span>
-        ${d.fin ? "" : `<button class="btn rouge" id="d-suiv" ${bloque() ? 'disabled title="Réponds d\'abord à la petite question"' : ""}>${i === n - 2 ? "Terminer la leçon ✔" : "Suivant ▶"}</button>`}
+        ${d.fin ? "" : `<button class="btn rouge" id="d-suiv" ${bloque() ? 'disabled title="Réponds d\'abord à la question test"' : ""}>${i === n - 2 ? "Terminer la leçon ✔" : "Suivant ▶"}</button>`}
       </div>`;
     $("#d-prec")?.addEventListener("click", () => aller(-1));
     $("#d-suiv")?.addEventListener("click", () => aller(1));
@@ -2191,7 +2194,7 @@ function diaporama(zone, f, matiere, { onFin, finHTML, profil, minis = [] }) {
   };
   const aller = (sens) => {
     const j = i + sens; if (j < 0 || j >= liste.length) return;
-    if (sens > 0 && bloque()) { toast("🧠 Réponds d'abord à la petite question, puis Valider."); return; }
+    if (sens > 0 && bloque()) { toast("🧠 Réponds d'abord à la question test de la page, puis Valider."); return; }
     i = j; rendre();
   };
   const clavier = (e) => {
@@ -2214,13 +2217,16 @@ async function ongletLecon(p, zone, nouvelle = false) {
   catch (e) { zone.innerHTML = `<div class="panel">${senseiDit(esc(e.message), "triste")}</div>`; return; }
   if (!document.body.contains(zone)) return;
   etat.leconCourante = { cle: p.matiere + "|" + p.sujet, data };
+  // Repère du manuel : « Carrément MATH – 2e secondaire (ERPI) · Leçon 4.1 · p. 88-99 ».
+  { const livre = manuelPour(p.matiere, p.annee), no = numeroLecon(p.matiere, p.annee, p.sujet);
+    const l = chapitreDeLecon(p.matiere, p.annee, p.sujet)?.lecons.find((x) => x.no === no);
+    if (livre && no) data.fiche = { ...data.fiche, reference: `${livre} · Leçon ${no}${l?.pages ? " · " + l.pages : ""}` }; }
   prechauffer(p, "final"); // le test final se prépare pendant la lecture
   diaporama(zone, data.fiche, p.matiere, {
     profil: p,
     minis: data.miniQuestions || [],
     onFin: async (duree) => {
       etat.dureeLecture = duree;
-      marquerLecture(p); // débloque UNE révision ou UN examen de cette leçon
       try {
         const r = await api(`/profils/${p.id}/resultats`, { method: "POST", body: { type: "lecon", matiere: p.matiere, sujet: p.sujet, duree } });
         Object.assign(p, r.profil); etat.profil = p; if (etat.moi.profil?.id === p.id) etat.moi.profil = r.profil;
@@ -2232,7 +2238,7 @@ async function ongletLecon(p, zone, nouvelle = false) {
         <div class="eclat">BRAVO !</div>
         <h2>Leçon terminée ✔</h2>
         <p>⏱ Temps de lecture : <strong>${fmtDuree(etat.dureeLecture)}</strong>.</p>
-        <p>Tu as lu toute la leçon (${historiqueLecon(p, p.matiere, p.sujet).lecons.length} fois au total). La <strong>révision</strong> (ou l'examen) est débloquée pour une séance !</p>
+        <p>Tu as lu toute la leçon (${historiqueLecon(p, p.matiere, p.sujet).lecons.length} fois au total). La <strong>révision</strong> est débloquée !</p>
         <div class="actions" style="justify-content:center">
           <a class="btn rouge" href="#/profil/${p.id}/test">⚡ Passer à la révision</a>
           <button class="btn blanc" id="lecon-relire">↺ Relire depuis le début</button>
@@ -2257,7 +2263,7 @@ function lignesHistorique(p, tests) {
 async function ongletTest(p, zone) {
   const reg = reglagesDe(p);
   const { lecons, tests } = historiqueLecon(p, p.matiere, p.sujet);
-  const leconLue = lectureRecente(p); // relue juste avant (obligatoire à chaque séance)
+  const leconLue = lecons.length > 0;
   const revisionFaite = tests.some((t) => t.type === "revision");
   const geo = estLeconGeoPays(p.matiere, p.sujet); // test de cartes / drapeaux personnalisable
   // Leçon du manuel : l'examen porte sur le chapitre entier (page du chapitre), plus sur la leçon seule.
@@ -2270,7 +2276,7 @@ async function ongletTest(p, zone) {
       <div class="panel jaune ${leconLue ? "" : "verrou"}"><span class="etiquette">ÉTAPE 2 · RÉVISION</span>
         <h3>⚡ Révision ${no ? "de la leçon " + esc(no) : ""}</h3><p>${reg.nbRevision} questions sur la leçon${no ? " " + esc(no) : ""}. Après chaque réponse : la correction détaillée${/math/i.test(p.matiere) ? " avec la démarche du calcul" : ""}.</p>
         ${leconLue ? `<button class="btn rouge" data-lancer="entrainement">⚡ Commencer la révision</button>`
-          : `<p><strong>🔒 Avant chaque révision, relis la leçon</strong> jusqu'à la dernière diapo (avec ses petites questions) : elle débloque une révision ou un examen.</p><a class="btn rouge" href="#/profil/${p.id}/lecon">📖 Lire la leçon</a>`}</div>
+          : `<p><strong>🔒 Lis d'abord toute la leçon</strong> (jusqu'à la dernière page) pour débloquer la révision.</p><a class="btn rouge" href="#/profil/${p.id}/lecon">📖 Lire la leçon</a>`}</div>
       ${chapC ? `<div class="panel ${gC.pret ? "" : "verrou"}"><span class="etiquette">ÉTAPE 3 · EXAMEN DU CHAPITRE</span>
         <h3>⚔️ Examen du chapitre ${chapC.no}</h3><p>Il englobe tout le chapitre « ${esc(chapC.titre)} » : leçons ${chapC.lecons.map((l) => esc(l.no)).join(", ")}.</p>
         <ul class="liste-etapes">${gC.lecons.map((l) => `<li class="${l.revisions ? "fait" : ""}">${l.revisions ? "✅" : "⬜"} ${esc(l.no)} ${esc(l.titre)}${l.revisions ? ` — révision ${l.derniere} %` : ""}</li>`).join("")}</ul>
@@ -2278,8 +2284,7 @@ async function ongletTest(p, zone) {
           : `<p><strong>🔒 Fais une révision de chaque leçon du chapitre</strong> pour débloquer l'examen.</p><a class="btn blanc petit" href="#/profil/${p.id}/chapitre/${chapC.no}">📊 Voir l'évolution du chapitre</a>`}</div>` : `
       <div class="panel ${revisionFaite ? "" : "verrou"}"><span class="etiquette">ÉTAPE 3 · EXAMEN</span>
         <h3>⚔️ Examen final</h3><p>${reg.nbFinal} questions notées sur 100 %, ${reg.minuteur ? "avec minuteur" : "sans minuteur"}, corrigé détaillé à la fin.</p>
-        ${revisionFaite && !leconLue ? `<p><strong>📖 Relis d'abord la leçon</strong> pour débloquer l'examen.</p><a class="btn blanc" href="#/profil/${p.id}/lecon">📖 Lire la leçon</a>`
-          : revisionFaite ? `<button class="btn bleu" data-lancer="final">⚔️ Passer l'examen</button>`
+        ${revisionFaite ? `<button class="btn bleu" data-lancer="final">⚔️ Passer l'examen</button>`
           : `<p><strong>🔒 Fais au moins une révision</strong> pour débloquer l'examen.</p>`}</div>`}
     </div>
     <div class="panel">
@@ -2301,7 +2306,7 @@ async function ongletTest(p, zone) {
     if (enCours) return;
     if (quoi === "final" && chapC) { location.hash = `#/profil/${p.id}/chapitre/${chapC.no}`; return; }
     if (quoi === "final" && !revisionFaite) return toast("🔒 Fais d'abord une révision.", true);
-    if (!lectureRecente(p)) { toast("📖 Avant chaque révision, relis la leçon jusqu'au bout.", true); location.hash = `#/profil/${p.id}/lecon`; return; }
+    if (!leconLue) return toast("🔒 Lis d'abord toute la leçon.", true);
     enCours = true;
     sync.surAction = null;
     sync.envoyer({ phase: "chargement", profil: { nom: p.nom, avatar: p.avatar } });
@@ -2314,7 +2319,7 @@ async function ongletTest(p, zone) {
         const o = optionsGeo(p);
         const data = await api(`/profils/${p.id}/geo-test`, { method: "POST", body: { ...o, quoi: quoi === "final" ? "final" : "revision" } });
         if (!document.body.contains(zone)) return;
-        consommerLecture(p); return demarrerQuiz({ type: quoi === "final" ? "final" : "revision", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: [] });
+        return demarrerQuiz({ type: quoi === "final" ? "final" : "revision", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: [] });
       }
       if (quoi === "final") {
         chargement("Sensei prépare l'examen !", ["Il simule un vrai examen…", "Il choisit des questions sur tes points faibles…", "Il vérifie chaque réponse deux fois…"]);
@@ -2324,7 +2329,7 @@ async function ongletTest(p, zone) {
         finChargement();
         if (!document.body.contains(zone)) return;
         if (data.niveau) toast("📈 " + data.niveau);
-        consommerLecture(p); return demarrerQuiz({ type: "final", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: data.sources });
+        return demarrerQuiz({ type: "final", questions: data.questions, matiere: p.matiere, sujet: p.sujet, sources: data.sources });
       }
       // Révision : de nouvelles questions à chaque fois (celles déjà vues passent en dernier), dans un ordre différent.
       chargement("Sensei prépare ta révision !", ["Il relit la leçon…", "Il choisit des questions que tu n'as pas encore vues…"]);
@@ -2332,7 +2337,6 @@ async function ongletTest(p, zone) {
       finChargement();
       if (!document.body.contains(zone)) return;
       if (data.niveau) toast("📈 " + data.niveau);
-      consommerLecture(p);
       demarrerQuiz({ type: "revision", questions: melange(data.questions), matiere: p.matiere, sujet: p.sujet, sources: data.sources });
     } catch (e) {
       finChargement(); enCours = false; toast(e.message, true);
@@ -2341,7 +2345,7 @@ async function ongletTest(p, zone) {
   };
   const choixTests = [
     ...(leconLue ? [{ id: "entrainement", label: "⚡ RÉVISION" }] : []),
-    ...(leconLue && revisionFaite && !chapC ? [{ id: "final", label: "⚔️ EXAMEN" }] : []),
+    ...(revisionFaite && !chapC ? [{ id: "final", label: "⚔️ EXAMEN" }] : []),
   ];
   zone.querySelectorAll("[data-lancer]").forEach((b) => b.addEventListener("click", () => lancer(b.dataset.lancer)));
   if (choixTests.length) phasePret(p, "Révision : " + p.sujet, choixTests, lancer);
